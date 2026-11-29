@@ -313,6 +313,8 @@ router.get('/generate', protect, async (req, res) => {
     let prevFilter = {};
     let currentPeriodLabel = '';
     let prevPeriodLabel = '';
+    let proCurrentColLabel = 'Current';
+    let proPrevColLabel = 'Previous';
     let currentPeriodStart, currentPeriodEnd, prevPeriodStart, prevPeriodEnd;
 
     if (periodType === 'month') {
@@ -330,6 +332,8 @@ router.get('/generate', protect, async (req, res) => {
       prevFilter = { month: prevMonth, year: prevYear };
       currentPeriodLabel = `${month} ${yr}`;
       prevPeriodLabel = `${prevMonth} ${prevYear}`;
+      proCurrentColLabel = `${month}`;
+      proPrevColLabel = `${prevMonth}`;
 
       currentPeriodStart = new Date(Date.UTC(yr, getMonthNumber(month), 1, 0, 0, 0));
       currentPeriodEnd = new Date(Date.UTC(yr, getMonthNumber(month) + 1, 0, 23, 59, 59, 999));
@@ -341,6 +345,8 @@ router.get('/generate', protect, async (req, res) => {
       prevFilter = { year: yr - 1 };
       currentPeriodLabel = `${yr}`;
       prevPeriodLabel = `${yr - 1}`;
+      proCurrentColLabel = `${yr}`;
+      proPrevColLabel = `${yr - 1}`;
 
       currentPeriodStart = new Date(Date.UTC(yr, 0, 1, 0, 0, 0));
       currentPeriodEnd = new Date(Date.UTC(yr, 11, 31, 23, 59, 59, 999));
@@ -357,6 +363,8 @@ router.get('/generate', protect, async (req, res) => {
       const endYear = startYear + 1;
       currentPeriodLabel = `FY ${startYear}-${String(endYear).substring(2)}`;
       prevPeriodLabel = `FY ${prevStartYear}-${String(startYear).substring(2)}`;
+      proCurrentColLabel = `${currentPeriodLabel}`;
+      proPrevColLabel = `${prevPeriodLabel}`;
 
       currentPeriodStart = new Date(Date.UTC(startYear, 3, 1, 0, 0, 0));
       currentPeriodEnd = new Date(Date.UTC(startYear + 1, 2, 31, 23, 59, 59, 999));
@@ -372,6 +380,8 @@ router.get('/generate', protect, async (req, res) => {
       prevFilter = { date: { $gte: prevStart, $lte: prevEnd } };
       currentPeriodLabel = 'Current Period';
       prevPeriodLabel = 'Prev Period';
+      proCurrentColLabel = 'Current Period';
+      proPrevColLabel = 'Previous Period';
 
       currentPeriodStart = start;
       currentPeriodEnd = end;
@@ -668,9 +678,12 @@ router.get('/generate', protect, async (req, res) => {
         pct: c.pct
       }));
     } else {
+      const isPro = collectionFilterCode === 'pro';
       const typeStr = collectionFilterName.toUpperCase();
-      detailedReportTitle = `${typeStr} DETAILS`;
-      detailedReportColumns = ['Rank', 'PRO Name', 'Collection Amount', 'Contribution %', 'Status'];
+      detailedReportTitle = isPro ? 'PRO COLLECTION DETAILS' : `${typeStr} DETAILS`;
+      detailedReportColumns = isPro 
+        ? ['Sl No', 'PRO Name', proCurrentColLabel, proPrevColLabel]
+        : ['Rank', 'PRO Name', 'Collection Amount', 'Contribution %', 'Status'];
 
       const proMap = {};
       filteredCollections.forEach(c => {
@@ -825,6 +838,8 @@ router.get('/generate', protect, async (req, res) => {
         periodType,
         currentPeriodLabel,
         prevPeriodLabel,
+        proCurrentColLabel,
+        proPrevColLabel,
         collectionFilter: collectionFilterName,
         collectionFilterCode,
         generatedAt: new Date().toISOString(),

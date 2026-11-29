@@ -45,6 +45,36 @@ const MONTHS = [
   'October', 'November', 'December', 'January', 'February', 'March'
 ];
 
+const getProPeriodLabels = (report) => {
+  if (!report) return { current: 'Current', previous: 'Previous' };
+  if (report.proCurrentColLabel && report.proPrevColLabel) {
+    const cleanCurrent = report.proCurrentColLabel.replace(/\s+Current$/i, '');
+    const cleanPrev = report.proPrevColLabel.replace(/\s+Previous$/i, '');
+    return { current: cleanCurrent, previous: cleanPrev };
+  }
+  const pType = report.periodType;
+  if (pType === 'month') {
+    const curr = report.month || (report.currentPeriodLabel ? report.currentPeriodLabel.split(' ')[0] : 'Current Month');
+    const prev = report.prevMonth || (report.prevPeriodLabel ? report.prevPeriodLabel.split(' ')[0] : 'Prev Month');
+    return { current: curr, previous: prev };
+  }
+  if (pType === 'year') {
+    const curr = report.year || report.currentPeriodLabel || 'Current Year';
+    const prev = report.prevYear || report.prevPeriodLabel || 'Prev Year';
+    return { current: String(curr), previous: String(prev) };
+  }
+  if (pType === 'fy' || pType === 'financial_year') {
+    return {
+      current: report.currentPeriodLabel || 'Current FY',
+      previous: report.prevPeriodLabel || 'Prev FY'
+    };
+  }
+  return {
+    current: report.currentPeriodLabel || 'Current Period',
+    previous: report.prevPeriodLabel || 'Prev Period'
+  };
+};
+
 const Reports = () => {
   const { financialYears, selectedFY, selectedModule, modules, setSelectedModule } = useApp();
   
@@ -527,7 +557,9 @@ const Reports = () => {
       // =========================================================================
       // ROW 5: RANKINGS (No STATUS column)
       // =========================================================================
-      const rankTitle = report.collectionFilterCode === 'all' ? 'CATEGORY RANKINGS' : 'RANKINGS';
+      const isProReport = report.collectionFilterCode === 'pro';
+      const proLabels = getProPeriodLabels(report);
+      const rankTitle = isProReport ? 'PRO COLLECTION DETAILS' : (report.collectionFilterCode === 'all' ? 'CATEGORY RANKINGS' : 'RANKINGS');
       const isAllFilter = report.collectionFilterCode === 'all';
 
       const rankTitleRow = Array.from({ length: maxCols }, () => ({}));
@@ -536,14 +568,14 @@ const Reports = () => {
       sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 0 }, e: { r: sheet1Rows.length - 1, c: maxCols - 1 } });
 
       const rankHeaderRow = Array.from({ length: maxCols }, () => ({}));
-      rankHeaderRow[0] = makeCell('RANK', 's', styles.tableHeader);
+      rankHeaderRow[0] = makeCell(isProReport ? 'SL NO' : 'RANK', 's', styles.tableHeader);
       rankHeaderRow[1] = makeCell(isAllFilter ? 'CATEGORY' : 'PRO NAME', 's', styles.tableHeaderLeft);
-      rankHeaderRow[2] = makeCell('COLLECTION AMOUNT', 's', styles.tableHeader);
-      rankHeaderRow[3] = makeCell('CONTRIBUTION %', 's', styles.tableHeader);
+      rankHeaderRow[2] = makeCell(isProReport ? proLabels.current.toUpperCase() : 'COLLECTION AMOUNT', 's', styles.tableHeader);
+      rankHeaderRow[3] = makeCell(isProReport ? proLabels.previous.toUpperCase() : 'CONTRIBUTION %', 's', styles.tableHeader);
       sheet1Rows.push(rankHeaderRow);
 
       const detailedRows = report.detailedReport?.rows || [];
-      const sortedDetailedRows = [...detailedRows].sort((a, b) => (b.amount || 0) - (a.amount || 0));
+      const sortedDetailedRows = isProReport ? detailedRows : [...detailedRows].sort((a, b) => (b.amount || 0) - (a.amount || 0));
       sortedDetailedRows.forEach((r, idx) => {
         const row = Array.from({ length: maxCols }, () => ({}));
         const isShaded = idx % 2 === 1;
@@ -553,8 +585,16 @@ const Reports = () => {
         
         row[0] = makeCell(r.rank, 'n', styleC);
         row[1] = makeCell(r.name, 's', styleL);
-        row[2] = makeCell(r.amount || 0, 'n', styleR, '"₹"#,##,##0');
-        row[3] = makeCell(`${r.pct || 0}%`, 's', styleR);
+        row[2] = makeCell(isProReport ? (r.takafulAmount || 0) : (r.amount || 0), 'n', styleR, '"₹"#,##,##0');
+        if (isProReport) {
+          if (r.prevAmount === null || r.prevAmount === undefined) {
+            row[3] = makeCell('N/A', 's', styleC);
+          } else {
+            row[3] = makeCell(r.prevAmount, 'n', styleR, '"₹"#,##,##0');
+          }
+        } else {
+          row[3] = makeCell(`${r.pct || 0}%`, 's', styleR);
+        }
         
         sheet1Rows.push(row);
       });
@@ -786,14 +826,15 @@ const Reports = () => {
         // =========================================================================
         // PAGE 1: PRO COLLECTION DETAILS
         // =========================================================================
+        const proLabels = getProPeriodLabels(report);
         renderSectionHeader('PRO COLLECTION DETAILS', 1);
         const p1StartY = currentY;
-        const p1Headers = [['Sl No', 'PRO NAME', 'COLLECTION AMOUNT', 'CONTRIBUTION %']];
+        const p1Headers = [['Sl No', 'PRO NAME', proLabels.current.toUpperCase(), proLabels.previous.toUpperCase()]];
         const p1Rows = report.detailedReport.rows.map(r => [
           String(r.rank),
           r.name,
           '₹' + r.takafulAmount.toLocaleString('en-IN'),
-          r.pct + '%'
+          r.prevAmount === null || r.prevAmount === undefined ? 'N/A' : '₹' + r.prevAmount.toLocaleString('en-IN')
         ]);
 
         doc.autoTable({
@@ -804,8 +845,8 @@ const Reports = () => {
           columnStyles: {
             0: { halign: 'center', cellWidth: 15 },
             1: { fontStyle: 'bold' },
-            2: { halign: 'right', fontStyle: 'bold', cellWidth: 45 },
-            3: { halign: 'right', fontStyle: 'bold', cellWidth: 38 }
+            2: { halign: 'right', fontStyle: 'bold', cellWidth: 50 },
+            3: { halign: 'right', fontStyle: 'bold', cellWidth: 40 }
           }
         });
         drawTableOuterBorder(doc.lastAutoTable, 1, p1StartY, 190);
@@ -1702,6 +1743,7 @@ const Reports = () => {
             const totalPages = isProReport ? 4 : 3;
 
             if (isProReport) {
+              const proLabels = getProPeriodLabels(report);
               return (
                 <div className="flex flex-col items-center gap-8 w-full">
                   {/* PAGE 1: PRO COLLECTION DETAILS */}
@@ -1722,10 +1764,10 @@ const Reports = () => {
                         <table className="w-full text-[12.5px] border-collapse border border-[#444] text-left">
                           <thead className="bg-[#e5e7eb] text-[#0a151e] uppercase text-[12.5px] font-bold">
                             <tr className="border-b-2 border-[#222]">
-                              <th className="p-[7px_8px] border border-[#444] text-center w-12">Rank</th>
+                              <th className="p-[7px_8px] border border-[#444] text-center w-14">Sl No</th>
                               <th className="p-[7px_8px] border border-[#444] text-left">PRO Name</th>
-                              <th className="p-[7px_8px] border border-[#444] text-right min-w-[120px]">Collection Amount</th>
-                              <th className="p-[7px_8px] border border-[#444] text-right w-28">Contribution %</th>
+                              <th className="p-[7px_8px] border border-[#444] text-right min-w-[130px]">{proLabels.current}</th>
+                              <th className="p-[7px_8px] border border-[#444] text-right min-w-[130px]">{proLabels.previous}</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1734,7 +1776,7 @@ const Reports = () => {
                                 <td className="p-[7px_8px] border border-[#444] text-center text-gray-400">{row.rank}</td>
                                 <td className="p-[7px_8px] border border-[#444] text-white font-semibold">{row.name}</td>
                                 <td className="p-[7px_8px] border border-[#444] text-right text-white font-bold">₹{row.takafulAmount.toLocaleString('en-IN')}</td>
-                                <td className="p-[7px_8px] border border-[#444] text-right text-gold font-bold">{row.pct}%</td>
+                                <td className="p-[7px_8px] border border-[#444] text-right text-gray-300 font-semibold">{row.prevAmount === null || row.prevAmount === undefined ? 'N/A' : '₹' + row.prevAmount.toLocaleString('en-IN')}</td>
                               </tr>
                             ))}
                           </tbody>

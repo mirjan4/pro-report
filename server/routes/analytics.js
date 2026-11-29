@@ -44,6 +44,160 @@ function getFYDateRange(fyId) {
   return { startDate, endDate };
 }
 
+const CALENDAR_MONTHS_ORDER = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+function resolveAnalyticsDuration(query = {}) {
+  const { periodType, financialYear, startDate: qStart, endDate: qEnd, startMonth, endMonth } = query;
+  const now = new Date();
+  const currentYear = now.getUTCFullYear();
+  const currentMonthIdx = now.getUTCMonth(); // 0-11
+
+  // 1. thisMonth
+  if (periodType === 'thisMonth') {
+    const start = new Date(Date.UTC(currentYear, currentMonthIdx, 1, 0, 0, 0));
+    const end = new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
+    const mName = CALENDAR_MONTHS_ORDER[currentMonthIdx];
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `${mName} ${currentYear}`,
+      months: [mName],
+      monthsList: [{ month: mName, year: currentYear, label: `${mName} ${currentYear}` }]
+    };
+  }
+
+  // 2. prevMonth
+  if (periodType === 'prevMonth') {
+    const prevDate = new Date(Date.UTC(currentYear, currentMonthIdx - 1, 1, 0, 0, 0));
+    const start = prevDate;
+    const end = new Date(Date.UTC(currentYear, currentMonthIdx, 0, 23, 59, 59, 999));
+    const mName = CALENDAR_MONTHS_ORDER[prevDate.getUTCMonth()];
+    const y = prevDate.getUTCFullYear();
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `${mName} ${y}`,
+      months: [mName],
+      monthsList: [{ month: mName, year: y, label: `${mName} ${y}` }]
+    };
+  }
+
+  // 3. last3Months / last6Months / last12Months
+  if (periodType === 'last3Months' || periodType === 'last6Months' || periodType === 'last12Months') {
+    const num = periodType === 'last3Months' ? 3 : (periodType === 'last6Months' ? 6 : 12);
+    const start = new Date(Date.UTC(currentYear, currentMonthIdx - num + 1, 1, 0, 0, 0));
+    const end = new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
+    const monthsList = [];
+    for (let i = 0; i < num; i++) {
+      const d = new Date(Date.UTC(currentYear, currentMonthIdx - num + 1 + i, 1));
+      const mName = CALENDAR_MONTHS_ORDER[d.getUTCMonth()];
+      const y = d.getUTCFullYear();
+      monthsList.push({
+        month: mName,
+        year: y,
+        label: `${mName.substring(0, 3)} '${String(y).substring(2)}`
+      });
+    }
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Last ${num} Months (${monthsList[0].label} - ${monthsList[monthsList.length - 1].label})`,
+      months: monthsList.map(m => m.month),
+      monthsList
+    };
+  }
+
+  // 4. custom (Month Range)
+  if (periodType === 'custom') {
+    let start, end;
+    if (startMonth && endMonth) {
+      const [sY, sM] = startMonth.split('-').map(Number);
+      const [eY, eM] = endMonth.split('-').map(Number);
+      start = new Date(Date.UTC(sY, sM - 1, 1, 0, 0, 0));
+      end = new Date(Date.UTC(eY, eM, 0, 23, 59, 59, 999));
+    } else if (qStart && qEnd) {
+      start = new Date(qStart);
+      end = new Date(qEnd);
+    } else {
+      start = new Date(Date.UTC(currentYear, 0, 1, 0, 0, 0));
+      end = new Date(Date.UTC(currentYear, 11, 31, 23, 59, 59, 999));
+    }
+
+    const monthsList = [];
+    const cur = new Date(start);
+    while (cur <= end) {
+      const mName = CALENDAR_MONTHS_ORDER[cur.getUTCMonth()];
+      const y = cur.getUTCFullYear();
+      monthsList.push({
+        month: mName,
+        year: y,
+        label: `${mName.substring(0, 3)} '${String(y).substring(2)}`
+      });
+      cur.setUTCMonth(cur.getUTCMonth() + 1);
+    }
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Custom Range (${startMonth || ''} to ${endMonth || ''})`,
+      months: monthsList.map(m => m.month),
+      monthsList
+    };
+  }
+
+  // 5. financialYear / Default
+  if (financialYear === 'all') {
+    return {
+      startDate: new Date(Date.UTC(2000, 0, 1)),
+      endDate: new Date(Date.UTC(2100, 11, 31)),
+      periodLabel: 'All Years',
+      months: MONTHS,
+      monthsList: MONTHS.map(m => ({ month: m, label: m }))
+    };
+  }
+
+  let startYear;
+  if (financialYear) {
+    startYear = parseInt(financialYear);
+    if (isNaN(startYear)) startYear = currentMonthIdx >= 3 ? currentYear : currentYear - 1;
+  } else if (periodType === 'financialYear') {
+    startYear = currentMonthIdx >= 3 ? currentYear : currentYear - 1;
+  } else {
+    // all years
+    return {
+      startDate: new Date(Date.UTC(2000, 0, 1)),
+      endDate: new Date(Date.UTC(2100, 11, 31)),
+      periodLabel: 'All Years',
+      months: MONTHS,
+      monthsList: MONTHS.map(m => ({ month: m, label: m }))
+    };
+  }
+
+  const endYear = startYear + 1;
+  const start = new Date(Date.UTC(startYear, 3, 1, 0, 0, 0));
+  const end = new Date(Date.UTC(endYear, 2, 31, 23, 59, 59, 999));
+  const monthsList = [];
+  for (let i = 0; i < 12; i++) {
+    const calIdx = (3 + i) % 12;
+    const y = calIdx >= 3 ? startYear : endYear;
+    monthsList.push({
+      month: CALENDAR_MONTHS_ORDER[calIdx],
+      year: y,
+      label: CALENDAR_MONTHS_ORDER[calIdx]
+    });
+  }
+
+  return {
+    startDate: start,
+    endDate: end,
+    periodLabel: `FY ${startYear}-${String(endYear).substring(2)}`,
+    months: MONTHS,
+    monthsList
+  };
+}
+
 function getModuleId(m) {
   if (!m) return '';
   return m._id ? m._id.toString() : m.toString();
@@ -54,14 +208,15 @@ function getProId(p) {
   return p._id ? p._id.toString() : p.toString();
 }
 
-
-async function getModuleCollections(fyId, moduleId) {
+async function getModuleCollections(fyId, moduleId, duration) {
   let filter = {};
-  if (fyId && fyId !== 'all') {
+  if (duration && duration.startDate && duration.endDate) {
+    filter.date = { $gte: duration.startDate, $lte: duration.endDate };
+  } else if (fyId && fyId !== 'all') {
     const { startDate, endDate } = getFYDateRange(fyId);
     filter.date = { $gte: startDate, $lte: endDate };
   }
-  if (moduleId) filter.module = moduleId;
+  if (moduleId && moduleId !== 'all') filter.module = moduleId;
   return Collection.find(filter).populate('pro').populate('module').lean();
 }
 
@@ -163,33 +318,38 @@ router.get('/kpi', protect, async (req, res) => {
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
-// GET /api/analytics/monthly?financialYear=id&module=id
+// GET /api/analytics/monthly?financialYear=id&module=id&periodType=type
 router.get('/monthly', protect, async (req, res) => {
   try {
     const { financialYear, module: moduleId } = req.query;
-    let fyId = financialYear;
-    if (!fyId) {
-      const today = new Date();
-      const currentYear = today.getFullYear();
-      const currentMonth = today.getMonth();
-      const startYear = currentMonth >= 3 ? currentYear : currentYear - 1;
-      fyId = startYear.toString();
-    }
-    const collections = await getModuleCollections(fyId, moduleId);
-    const monthlyData = MONTHS.map((month, idx) => {
-      const monthCols = collections.filter(c => c.month === month);
+    const duration = resolveAnalyticsDuration(req.query);
+    const collections = await getModuleCollections(financialYear, moduleId, duration);
+    
+    const targetMonths = duration.months || MONTHS;
+    const monthsList = duration.monthsList || targetMonths.map(m => ({ month: m, label: m }));
+
+    const monthlyData = monthsList.map((mObj, idx) => {
+      const monthCols = collections.filter(c => {
+        if (mObj.year && c.year) {
+          return c.month === mObj.month && Number(c.year) === Number(mObj.year);
+        }
+        return c.month === mObj.month;
+      });
       return {
-        month, index: idx,
+        month: mObj.label,
+        rawMonth: mObj.month,
+        index: idx,
         total: monthCols.reduce((s, c) => s + (c.totalAmount || 0), 0),
         amount: monthCols.reduce((s, c) => s + (c.totalAmount || 0), 0),
         count: monthCols.length
       };
     });
     const totals = monthlyData.map(m => m.total);
-    const maxVal = Math.max(...totals);
+    const maxVal = Math.max(...totals, 0);
     const nonZero = totals.filter(t => t > 0);
     const minVal = nonZero.length ? Math.min(...nonZero) : 0;
     res.json({ success: true, data: {
+      periodLabel: duration.periodLabel,
       monthlyData,
       highestMonth: monthlyData.find(m => m.total === maxVal),
       lowestMonth: monthlyData.find(m => m.total === minVal)
@@ -197,20 +357,13 @@ router.get('/monthly', protect, async (req, res) => {
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
-// GET /api/analytics/category?financialYear=id
+// GET /api/analytics/category?financialYear=id&periodType=type
 router.get('/category', protect, async (req, res) => {
   try {
     const { financialYear } = req.query;
-    let fyId = financialYear;
-    if (!fyId) {
-      const today = new Date();
-      const currentYear = today.getFullYear();
-      const currentMonth = today.getMonth();
-      const startYear = currentMonth >= 3 ? currentYear : currentYear - 1;
-      fyId = startYear.toString();
-    }
+    const duration = resolveAnalyticsDuration(req.query);
     const [collections, modules] = await Promise.all([
-      getModuleCollections(fyId, null),
+      getModuleCollections(financialYear, null, duration),
       Module.find({}).sort({ sortOrder: 1, name: 1 })
     ]);
     const total = collections.reduce((s, c) => s + (c.totalAmount || 0), 0);
@@ -538,21 +691,82 @@ router.get('/comparison', protect, async (req, res) => {
     ]);
 
     const proIds = [...new Set([...cols1, ...cols2].filter(c => c.pro).map(c => getProId(c.pro)))];
-    const pros = await Pro.find({ _id: { $in: proIds } });
+
+    const proFilter = {};
+    if (moduleId && moduleId !== 'all') {
+      proFilter.module = moduleId;
+    }
+    const allPros = await Pro.find(proFilter).sort({ name: 1 }).lean();
+    const proMap = {};
+    allPros.forEach(p => {
+      proMap[p._id.toString()] = p;
+    });
+
     const proNameMap = {};
-    pros.forEach(p => proNameMap[p._id.toString()] = p.name);
+    allPros.forEach(p => { proNameMap[p._id.toString()] = p.name; });
 
     const monthly1 = MONTHS.map(m => ({ month: m, total: cols1.filter(c => c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0) }));
     const monthly2 = MONTHS.map(m => ({ month: m, total: cols2.filter(c => c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0) }));
 
-    const proMonthlyComparison = proIds.map(pid => {
-      const name = proNameMap[pid] || pid;
-      const yearData1 = MONTHS.map(m => ({ month: m, total: cols1.filter(c => c.pro && getProId(c.pro) === pid && c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0) }));
-      const yearData2 = MONTHS.map(m => ({ month: m, total: cols2.filter(c => c.pro && getProId(c.pro) === pid && c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0) }));
+    const allPids = [...new Set([...allPros.map(p => p._id.toString()), ...proIds])];
+
+    const proMonthlyComparison = allPids.map(pid => {
+      const p = proMap[pid];
+      const name = p?.name || proNameMap[pid] || pid;
+      const area = p?.area || '—';
+      const designation = p?.designation || 'PRO Officer';
+      const status = p?.status || 'active';
+
+      const yearData1 = MONTHS.map(m => ({
+        month: m,
+        total: cols1.filter(c => c.pro && getProId(c.pro) === pid && c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0)
+      }));
+      const yearData2 = MONTHS.map(m => ({
+        month: m,
+        total: cols2.filter(c => c.pro && getProId(c.pro) === pid && c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0)
+      }));
+
       const t1 = yearData1.reduce((s, m) => s + m.total, 0);
       const t2 = yearData2.reduce((s, m) => s + m.total, 0);
+      const diff = t2 - t1;
       const growth = t1 > 0 ? ((t2 - t1) / t1 * 100) : (t2 > 0 ? 100 : 0);
-      return { proId: pid, name, year1Monthly: yearData1, year2Monthly: yearData2, total1: t1, total2: t2, growth: Math.round(growth * 100) / 100 };
+      const avg1 = Math.round(t1 / 12);
+      const avg2 = Math.round(t2 / 12);
+
+      const monthlyAmounts1 = {};
+      const monthlyAmounts2 = {};
+      const monthlyGrowth = {};
+      MONTHS.forEach(m => {
+        const v1 = yearData1.find(x => x.month === m)?.total || 0;
+        const v2 = yearData2.find(x => x.month === m)?.total || 0;
+        monthlyAmounts1[m] = v1;
+        monthlyAmounts2[m] = v2;
+        monthlyGrowth[m] = v1 > 0 ? Math.round(((v2 - v1) / v1 * 100) * 10) / 10 : (v2 > 0 ? 100 : 0);
+      });
+
+      return {
+        proId: pid,
+        name,
+        area,
+        designation,
+        status,
+        year1Monthly: yearData1,
+        year2Monthly: yearData2,
+        monthlyAmounts1,
+        monthlyAmounts2,
+        monthlyGrowth,
+        total1: t1,
+        total2: t2,
+        diff,
+        growth: Math.round(growth * 100) / 100,
+        avg1,
+        avg2
+      };
+    });
+
+    proMonthlyComparison.sort((a, b) => b.total2 - a.total2);
+    proMonthlyComparison.forEach((p, idx) => {
+      p.rank = idx + 1;
     });
 
     const total1 = cols1.reduce((s, c) => s + (c.totalAmount || 0), 0);
@@ -569,10 +783,28 @@ router.get('/comparison', protect, async (req, res) => {
         const diff = val2 - val1;
         const growthPct = val1 > 0 ? ((val2 - val1) / val1 * 100) : (val2 > 0 ? 100 : 0);
         const contributionPct = total2 > 0 ? (val2 / total2 * 100) : 0;
+
+        const monthlyAmounts1 = {};
+        const monthlyAmounts2 = {};
+        const monthlyGrowth = {};
+        MONTHS.forEach(m => {
+          const v1 = cols1.filter(c => c.module && getModuleId(c.module) === mod._id.toString() && c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0);
+          const v2 = cols2.filter(c => c.module && getModuleId(c.module) === mod._id.toString() && c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0);
+          monthlyAmounts1[m] = v1;
+          monthlyAmounts2[m] = v2;
+          monthlyGrowth[m] = v1 > 0 ? Math.round(((v2 - v1) / v1 * 100) * 10) / 10 : (v2 > 0 ? 100 : 0);
+        });
+
         return {
+          _id: mod._id.toString(),
           name: mod.name,
           code: mod.code,
           color: mod.color || '#d4af37',
+          monthlyAmounts1,
+          monthlyAmounts2,
+          monthlyGrowth,
+          avg1: Math.round(val1 / 12),
+          avg2: Math.round(val2 / 12),
           year1Val: val1,
           year2Val: val2,
           diff,
@@ -596,6 +828,7 @@ router.get('/comparison', protect, async (req, res) => {
       year1: { label: fy1?.label, total: total1, monthly: monthly1 },
       year2: { label: fy2?.label, total: total2, monthly: monthly2 },
       diff, growthPct: Math.round(growthPct * 100) / 100,
+      months: MONTHS,
       proMonthlyComparison,
       categoryComparison
     }});
@@ -609,12 +842,19 @@ router.get('/insights', protect, async (req, res) => {
     let fyId = financialYear || 'all';
 
     const proFilter = {};
-    if (moduleId) proFilter.module = moduleId;
-    const [collections, pros] = await Promise.all([
-      getModuleCollections(fyId, moduleId), Pro.find(proFilter)
+    if (moduleId && moduleId !== 'all') proFilter.module = moduleId;
+
+    // Fetch current FY collections & PROs
+    const [collections, pros, modules] = await Promise.all([
+      getModuleCollections(fyId, moduleId && moduleId !== 'all' ? moduleId : null),
+      Pro.find(proFilter).lean(),
+      Module.find({ $or: [{ isActive: true }, { code: { $in: ['pro', 'ofc', 'glb', 'office', 'global'] } }] }).lean()
     ]);
 
     let currentFY;
+    let prevCollections = [];
+    let prevStartYear = null;
+
     if (fyId === 'all') {
       currentFY = {
         _id: 'all',
@@ -631,53 +871,356 @@ router.get('/insights', protect, async (req, res) => {
         startYear,
         endYear
       };
+      prevStartYear = startYear - 1;
+      prevCollections = await getModuleCollections(prevStartYear.toString(), moduleId && moduleId !== 'all' ? moduleId : null);
     }
 
     const total = collections.reduce((s, c) => s + (c.totalAmount || 0), 0);
+    const prevTotal = prevCollections.reduce((s, c) => s + (c.totalAmount || 0), 0);
+    const growthYoY = prevTotal > 0 ? Number((((total - prevTotal) / prevTotal) * 100).toFixed(1)) : (total > 0 ? 100 : 0);
+
+    // Current PRO aggregates
     const proMap = {};
     for (const c of collections) {
       if (!c.pro) continue;
       const pid = c.pro._id ? c.pro._id.toString() : c.pro.toString();
-      if (!proMap[pid]) proMap[pid] = { name: c.proName, total: 0 };
+      if (!proMap[pid]) {
+        proMap[pid] = {
+          proId: pid,
+          name: c.proName || (c.pro && c.pro.name) || pid,
+          designation: c.pro?.designation || 'PRO Officer',
+          area: c.pro?.area || '—',
+          status: c.pro?.status || 'active',
+          total: 0,
+          monthsActive: new Set(),
+          monthlyAmounts: {}
+        };
+      }
       proMap[pid].total += (c.totalAmount || 0);
+      if (c.month) {
+        proMap[pid].monthsActive.add(c.month);
+        proMap[pid].monthlyAmounts[c.month] = (proMap[pid].monthlyAmounts[c.month] || 0) + (c.totalAmount || 0);
+      }
     }
-    const sorted = Object.values(proMap).sort((a, b) => b.total - a.total);
-    const topPerformer = sorted[0];
+
+    // Previous year PRO aggregates for growth analysis
+    const prevProMap = {};
+    for (const c of prevCollections) {
+      if (!c.pro) continue;
+      const pid = c.pro._id ? c.pro._id.toString() : c.pro.toString();
+      prevProMap[pid] = (prevProMap[pid] || 0) + (c.totalAmount || 0);
+    }
+
+    // Combine with all PRO records
+    const prosById = {};
+    pros.forEach(p => {
+      prosById[p._id.toString()] = p;
+    });
+
     const activePros = fyId !== 'all'
       ? pros.filter(p => p.status === 'active' && getEligibleMonths(parseInt(fyId), p.joiningMonth, p.joiningYear).length > 0)
       : pros.filter(p => p.status === 'active');
+
     const contributingIds = new Set(Object.keys(proMap));
-    const zeroPros = activePros.filter(p => !contributingIds.has(p._id.toString()));
+    
+    // Detailed Zero PROs
+    const detailedZeroPros = activePros
+      .filter(p => !contributingIds.has(p._id.toString()))
+      .map(p => ({
+        proId: p._id.toString(),
+        name: p.name,
+        designation: p.designation || 'PRO Officer',
+        area: p.area || '—',
+        mobile: p.mobile || '—',
+        email: p.email || '—',
+        status: p.status,
+        joiningMonth: p.joiningMonth || '—',
+        joiningYear: p.joiningYear || null,
+        prevYearTotal: prevProMap[p._id.toString()] || 0
+      }));
 
-    const monthlyTotals = MONTHS.map(m => collections.filter(c => c.month === m).reduce((s, c) => s + (c.totalAmount || 0), 0));
-    const nonZeroMonths = monthlyTotals.filter(t => t > 0);
-    const avg = nonZeroMonths.reduce((s, t) => s + t, 0) / (nonZeroMonths.length || 1);
-    const aboveAvg = nonZeroMonths.filter(t => t > avg).length;
+    // Formatted ranked PRO list with growth and run rates
+    const rankedPros = Object.values(proMap)
+      .map(p => {
+        const prev = prevProMap[p.proId] || 0;
+        const growth = prev > 0 ? Number((((p.total - prev) / prev) * 100).toFixed(1)) : (p.total > 0 ? 100 : 0);
+        const monthsCount = p.monthsActive.size || 1;
+        const avgMonthly = Math.round(p.total / monthsCount);
+        const proDetails = prosById[p.proId];
 
-    res.json({ success: true, data: {
-      keyFindings: [
-        `Total collection stands at ₹${total.toLocaleString('en-IN')} for ${currentFY?.label}`,
-        topPerformer ? `Top performer is ${topPerformer.name} with ₹${topPerformer.total.toLocaleString('en-IN')}` : null,
-        `${contributingIds.size} out of ${activePros.length} active PROs have contributed`,
-        `${aboveAvg} months recorded above-average collection`
-      ].filter(Boolean),
-      growthOpportunities: [
-        zeroPros.length > 0 ? `${zeroPros.length} active PROs (${zeroPros.map(p => p.name).join(', ')}) have zero collection — immediate activation needed` : null,
-        sorted.length > 1 ? `Bottom performers have significant headroom to match top performer ${topPerformer?.name}` : null,
-        `Consistent monthly engagement across all PROs can improve total by estimated 15–25%`
-      ].filter(Boolean),
-      weakAreas: [
-        zeroPros.length > 0 ? `${zeroPros.length} zero-collection PROs represent a critical gap` : null,
-        nonZeroMonths.length < 12 ? `Only ${nonZeroMonths.length} months have collections — ${12 - nonZeroMonths.length} months with zero activity` : null,
-        sorted.length > 1 && (sorted[0].total / (sorted[sorted.length - 1].total || 1)) > 5 ? 'High performance disparity between top and bottom PROs' : null
-      ].filter(Boolean),
-      recommendations: [
-        ...zeroPros.map(p => `Activate and monitor ${p.name} — currently contributing zero`),
-        `Set monthly targets for each PRO based on historical averages`,
-        ...sorted.slice(-3).map(p => `Review performance plan for ${p.name}`)
-      ].filter(Boolean).slice(0, 8)
-    }});
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+        return {
+          proId: p.proId,
+          name: p.name,
+          designation: proDetails?.designation || p.designation,
+          area: proDetails?.area || p.area,
+          status: proDetails?.status || p.status,
+          total: p.total,
+          prevTotal: prev,
+          growth,
+          monthsActiveCount: p.monthsActive.size,
+          avgMonthly,
+          share: total > 0 ? Number(((p.total / total) * 100).toFixed(1)) : 0
+        };
+      })
+      .sort((a, b) => b.total - a.total)
+      .map((p, idx) => ({ ...p, rank: idx + 1 }));
+
+    // Concentration Risk Analysis (Pareto 80/20 & Top N Share)
+    const top1Total = rankedPros[0]?.total || 0;
+    const top3Total = rankedPros.slice(0, 3).reduce((s, p) => s + p.total, 0);
+    const top5Total = rankedPros.slice(0, 5).reduce((s, p) => s + p.total, 0);
+    const top10Total = rankedPros.slice(0, 10).reduce((s, p) => s + p.total, 0);
+
+    const top1Share = total > 0 ? Number(((top1Total / total) * 100).toFixed(1)) : 0;
+    const top3Share = total > 0 ? Number(((top3Total / total) * 100).toFixed(1)) : 0;
+    const top5Share = total > 0 ? Number(((top5Total / total) * 100).toFixed(1)) : 0;
+    const top10Share = total > 0 ? Number(((top10Total / total) * 100).toFixed(1)) : 0;
+
+    let concentrationLevel = 'LOW';
+    let concentrationDesc = 'Healthy and well-distributed portfolio across active contributors.';
+    if (top5Share > 70) {
+      concentrationLevel = 'HIGH';
+      concentrationDesc = `Severe key-person dependency: Top 5 PROs drive ${top5Share}% of all collections.`;
+    } else if (top5Share > 45) {
+      concentrationLevel = 'MODERATE';
+      concentrationDesc = `Moderate concentration: Top 5 PROs account for ${top5Share}% of total collections.`;
+    }
+
+    // Monthly seasonality & volatility
+    const monthlyTotals = MONTHS.map(m => {
+      const monthCols = collections.filter(c => c.month === m);
+      const amt = monthCols.reduce((s, c) => s + (c.totalAmount || 0), 0);
+      return {
+        month: m,
+        total: amt,
+        count: monthCols.length
+      };
+    });
+
+    const activeMonths = monthlyTotals.filter(m => m.total > 0);
+    const monthlyAvg = activeMonths.length > 0 ? Math.round(total / activeMonths.length) : 0;
+    const projectedYearEnd = monthlyAvg * 12;
+
+    const sortedMonths = [...activeMonths].sort((a, b) => b.total - a.total);
+    const bestMonth = sortedMonths[0] || { month: 'N/A', total: 0 };
+    const lowestMonth = sortedMonths[sortedMonths.length - 1] || { month: 'N/A', total: 0 };
+
+    // Performance Trajectory Quadrants
+    const avgCollectionPerPro = rankedPros.length > 0 ? Math.round(total / rankedPros.length) : 0;
+
+    const stars = rankedPros.filter(p => p.total >= avgCollectionPerPro && p.growth >= 0);
+    const pillars = rankedPros.filter(p => p.total >= avgCollectionPerPro && p.growth < 0);
+    const risingStars = rankedPros.filter(p => p.total < avgCollectionPerPro && p.growth >= 10);
+    const atRiskPros = [
+      ...rankedPros.filter(p => p.growth <= -20 || (p.prevTotal > 50000 && p.total < p.prevTotal * 0.5)),
+      ...detailedZeroPros.filter(p => p.prevYearTotal > 0).map(p => ({
+        ...p,
+        total: 0,
+        growth: -100,
+        isZeroDropped: true
+      }))
+    ];
+
+    // AI Health Score Calculation (0 - 100)
+    const activeRatio = activePros.length > 0 ? (contributingIds.size / activePros.length) : 0;
+    const scoreParticipation = Math.min(30, Math.round(activeRatio * 30));
+
+    let scoreGrowth = 15;
+    if (growthYoY > 20) scoreGrowth = 25;
+    else if (growthYoY > 0) scoreGrowth = 20;
+    else if (growthYoY > -10) scoreGrowth = 12;
+    else scoreGrowth = 5;
+
+    const activeMonthsRatio = Math.min(1, activeMonths.length / 12);
+    const scoreConsistency = Math.min(25, Math.round(activeMonthsRatio * 25));
+
+    let scoreConcentration = 15;
+    if (top5Share <= 50) scoreConcentration = 20;
+    else if (top5Share <= 65) scoreConcentration = 14;
+    else scoreConcentration = 8;
+
+    const overallHealthScore = Math.min(100, Math.max(10, scoreParticipation + scoreGrowth + scoreConsistency + scoreConcentration));
+    const healthGrade = overallHealthScore >= 85 ? 'OPTIMAL' : overallHealthScore >= 70 ? 'STABLE' : overallHealthScore >= 50 ? 'NEEDS ATTENTION' : 'CRITICAL';
+
+    // Structured Action Cards (AI Recommendations & Risk Analysis)
+    const actionCards = [];
+
+    // Card 1: Zero Contributors Alert
+    if (detailedZeroPros.length > 0) {
+      actionCards.push({
+        id: 'zero-pros',
+        category: 'risk',
+        priority: 'P0',
+        title: `${detailedZeroPros.length} Active Officers with Zero Collections`,
+        description: `Currently ${detailedZeroPros.length} designated active PROs have recorded zero contribution for ${currentFY.label}. This leaves unrealized field potential and immediate operational gap.`,
+        action: `Execute immediate 1-on-1 performance review with field officers (${detailedZeroPros.slice(0, 3).map(p => p.name).join(', ')}${detailedZeroPros.length > 3 ? ` +${detailedZeroPros.length - 3} more` : ''}) to resolve logistics or target misalignments.`,
+        impact: `Potential recovery of ₹${Math.round(detailedZeroPros.length * (monthlyAvg > 0 ? monthlyAvg * 0.5 : 50000)).toLocaleString('en-IN')}`,
+        target: detailedZeroPros.slice(0, 4).map(p => p.name).join(', ')
+      });
+    }
+
+    // Card 2: Concentration Dependency
+    if (top3Share > 40) {
+      actionCards.push({
+        id: 'concentration',
+        category: 'risk',
+        priority: top3Share > 60 ? 'P0' : 'P1',
+        title: `High Revenue Concentration in Top 3 PROs (${top3Share}%)`,
+        description: `Top 3 performers (${rankedPros.slice(0, 3).map(p => p.name).join(', ')}) account for ₹${top3Total.toLocaleString('en-IN')} (${top3Share}%) of total funds. An unexpected drop in their pipeline will heavily impact total reserves.`,
+        action: `Nurture the mid-tier cohort of ${rankedPros.slice(3, 8).length} officers with targeted donor leads and campaign incentives to distribute collection weight evenly.`,
+        impact: `Diversify ₹${Math.round(top3Total * 0.25).toLocaleString('en-IN')} across tier-2 contributors`,
+        target: rankedPros.slice(0, 3).map(p => p.name).join(', ')
+      });
+    }
+
+    // Card 3: Top Performer Momentum & Recognition
+    if (rankedPros[0]) {
+      actionCards.push({
+        id: 'top-star',
+        category: 'growth',
+        priority: 'P1',
+        title: `Pacesetter Momentum: ${rankedPros[0].name} Leading with ₹${rankedPros[0].total.toLocaleString('en-IN')}`,
+        description: `${rankedPros[0].name} has delivered ${rankedPros[0].share}% of all collections (${rankedPros[0].growth >= 0 ? `+${rankedPros[0].growth}% YoY growth` : 'stable'}).`,
+        action: `Document best practices, outreach scripts, and donor engagement schedules used by ${rankedPros[0].name} as standard training playbook for all PROs.`,
+        impact: `Cross-team benchmarking uplift of 15-20%`,
+        target: rankedPros[0].name
+      });
+    }
+
+    // Card 4: Rising Stars Pipeline
+    if (risingStars.length > 0) {
+      actionCards.push({
+        id: 'rising-stars',
+        category: 'growth',
+        priority: 'P2',
+        title: `${risingStars.length} Accelerating High-Growth PROs Identified`,
+        description: `${risingStars.map(p => p.name).slice(0, 3).join(', ')} demonstrate top tier growth rates (>+10% YoY), showing strong field momentum despite lower absolute totals.`,
+        action: `Assign higher-tier donor lists and institutional CSR matching programs to accelerate these high-velocity officers into core pillars.`,
+        impact: `Estimated +₹${Math.round(risingStars.reduce((s, p) => s + p.total, 0) * 0.35).toLocaleString('en-IN')} expansion`,
+        target: risingStars.map(p => p.name).slice(0, 3).join(', ')
+      });
+    }
+
+    // Card 5: Seasonality & Peak Month Strategy
+    if (bestMonth.total > 0) {
+      actionCards.push({
+        id: 'seasonality',
+        category: 'tactical',
+        priority: 'P2',
+        title: `Seasonal Spike in ${bestMonth.month} (₹${bestMonth.total.toLocaleString('en-IN')})`,
+        description: `${bestMonth.month} accounted for ${total > 0 ? Math.round((bestMonth.total / total) * 100) : 0}% of collections, while ${lowestMonth.month} recorded ₹${lowestMonth.total.toLocaleString('en-IN')}.`,
+        action: `Implement recurring pledge programs and quarterly standing instructions to smooth out seasonal collection troughs.`,
+        impact: `Stabilize ₹${Math.round(monthlyAvg * 0.4).toLocaleString('en-IN')} monthly variance`,
+        target: `${bestMonth.month} vs ${lowestMonth.month}`
+      });
+    }
+
+    // Card 6: Declining or At-Risk Officers
+    if (atRiskPros.length > 0) {
+      actionCards.push({
+        id: 'at-risk',
+        category: 'risk',
+        priority: 'P1',
+        title: `${atRiskPros.length} Officers Showing Significant Volume Contraction`,
+        description: `Historical contributors have experienced greater than 20% decline compared to previous cycles, representing an active leak in retention.`,
+        action: `Conduct donor retention audits to ascertain whether drop is due to donor churn, geographic transfer, or reduced activity.`,
+        impact: `Stemming ₹${Math.round(atRiskPros.reduce((s, p) => s + (p.prevTotal || 0) - (p.total || 0), 0)).toLocaleString('en-IN')} attrition`,
+        target: atRiskPros.slice(0, 3).map(p => p.name).join(', ')
+      });
+    }
+
+    // Key Findings, Growth Opportunities, Weak Areas, Recommendations (Backward Compatibility)
+    const keyFindings = [
+      `Total collection stands at ₹${total.toLocaleString('en-IN')} for ${currentFY?.label} (${growthYoY >= 0 ? `+${growthYoY}% YoY` : `${growthYoY}% YoY`})`,
+      rankedPros[0] ? `Top performer is ${rankedPros[0].name} contributing ₹${rankedPros[0].total.toLocaleString('en-IN')} (${rankedPros[0].share}%)` : null,
+      `${contributingIds.size} of ${activePros.length} active PROs (${Math.round(activeRatio * 100)}%) are currently contributing`,
+      `Overall portfolio health score is rated at ${overallHealthScore}/100 (${healthGrade})`,
+      `Top 5 PROs account for ₹${top5Total.toLocaleString('en-IN')} (${top5Share}% concentration)`
+    ].filter(Boolean);
+
+    const growthOpportunities = [
+      detailedZeroPros.length > 0 ? `Re-engaging ${detailedZeroPros.length} zero-collection PROs can inject an estimated ₹${Math.round(detailedZeroPros.length * 50000).toLocaleString('en-IN')}+ into the pool` : null,
+      risingStars.length > 0 ? `Accelerating ${risingStars.length} rising officers (${risingStars.slice(0, 3).map(p => p.name).join(', ')}) with warm donor allocations` : null,
+      `Standardizing top performer playbooks can elevate ${rankedPros.filter(p => p.total < avgCollectionPerPro).length} below-average contributors`,
+      `Projected annualized run-rate stands at ₹${projectedYearEnd.toLocaleString('en-IN')} at current monthly pace`
+    ].filter(Boolean);
+
+    const weakAreas = [
+      detailedZeroPros.length > 0 ? `${detailedZeroPros.length} zero-collection active PROs represent a direct coverage and engagement gap` : null,
+      concentrationLevel === 'HIGH' ? `Critical concentration risk: ${top5Share}% of all collections depend on just 5 officers` : null,
+      atRiskPros.length > 0 ? `${atRiskPros.length} officers show volume decline exceeding 20% vs prior periods` : null,
+      activeMonths.length < 12 ? `${12 - activeMonths.length} calendar months have zero recorded entries in this fiscal cycle` : null
+    ].filter(Boolean);
+
+    const recommendations = [
+      ...detailedZeroPros.slice(0, 4).map(p => `Schedule priority 1-on-1 check-in with ${p.name} (${p.area}) to reactivate monthly receipts`),
+      concentrationLevel !== 'LOW' ? `Initiate donor redistribution program to build resilience below the top 5 contributors` : null,
+      `Establish minimum baseline performance milestones of ₹${Math.round(monthlyAvg * 0.4).toLocaleString('en-IN')}/mo per active officer`,
+      `Replicate top donor outreach strategies from ${rankedPros[0]?.name || 'top officers'} across all team members`
+    ].filter(Boolean);
+
+    res.json({
+      success: true,
+      data: {
+        financialYear: currentFY,
+        total,
+        prevTotal,
+        growthYoY,
+        health: {
+          score: overallHealthScore,
+          grade: healthGrade,
+          participationScore: scoreParticipation,
+          growthScore: scoreGrowth,
+          consistencyScore: scoreConsistency,
+          concentrationScore: scoreConcentration
+        },
+        concentrationRisk: {
+          level: concentrationLevel,
+          description: concentrationDesc,
+          top1: { amount: top1Total, share: top1Share, name: rankedPros[0]?.name || '—' },
+          top3: { amount: top3Total, share: top3Share },
+          top5: { amount: top5Total, share: top5Share },
+          top10: { amount: top10Total, share: top10Share },
+          others: {
+            amount: Math.max(0, total - top5Total),
+            share: total > 0 ? Number((((total - top5Total) / total) * 100).toFixed(1)) : 0
+          }
+        },
+        proMetrics: {
+          totalPros: pros.length,
+          activeProsCount: activePros.length,
+          contributingCount: contributingIds.size,
+          zeroProsCount: detailedZeroPros.length,
+          participationRate: Math.round(activeRatio * 100),
+          avgCollectionPerPro: Math.round(avgCollectionPerPro)
+        },
+        seasonality: {
+          monthlyTotals,
+          activeMonthsCount: activeMonths.length,
+          monthlyAvg,
+          projectedYearEnd,
+          bestMonth,
+          lowestMonth
+        },
+        quadrants: {
+          stars,
+          pillars,
+          risingStars,
+          atRiskPros
+        },
+        actionCards,
+        detailedZeroPros,
+        rankedPros,
+        keyFindings,
+        growthOpportunities,
+        weakAreas,
+        recommendations
+      }
+    });
+  } catch (err) {
+    console.error('Insights error:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
 });
 
 // GET /api/analytics/monthly-comparison
@@ -830,6 +1373,142 @@ router.get('/monthly-comparison', protect, async (req, res) => {
       }
     });
   } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// GET /api/analytics/pro-monthly-report — PRO-wise individual collection month-by-month & average
+router.get('/pro-monthly-report', protect, async (req, res) => {
+  try {
+    const { financialYear, module: moduleId } = req.query;
+    const duration = resolveAnalyticsDuration(req.query);
+
+    let effectiveModuleId = moduleId;
+    if (!effectiveModuleId || effectiveModuleId === 'all') {
+      const proModule = await Module.findOne({ code: 'pro' });
+      if (proModule) {
+        effectiveModuleId = proModule._id.toString();
+      }
+    }
+
+    const collections = await getModuleCollections(financialYear, effectiveModuleId, duration);
+
+    const proFilter = {};
+    if (effectiveModuleId && effectiveModuleId !== 'all') {
+      proFilter.module = effectiveModuleId;
+    }
+    const pros = await Pro.find(proFilter).sort({ name: 1 }).lean();
+
+    const targetMonths = duration.months || MONTHS;
+    const monthsList = duration.monthsList || targetMonths.map(m => ({ month: m, label: m }));
+    const monthLabels = monthsList.map(m => m.label);
+
+    const proMap = {};
+    pros.forEach(p => {
+      const pid = p._id.toString();
+      proMap[pid] = {
+        proId: pid,
+        name: p.name,
+        designation: p.designation || 'PRO Officer',
+        area: p.area || '—',
+        status: p.status || 'active',
+        joiningMonth: p.joiningMonth || null,
+        joiningYear: p.joiningYear || null,
+        monthlyAmounts: monthLabels.reduce((acc, lbl) => {
+          acc[lbl] = 0;
+          return acc;
+        }, {}),
+        total: 0,
+        activeMonthsCount: 0,
+        average: 0
+      };
+    });
+
+    collections.forEach(c => {
+      if (!c.pro) return;
+      const pid = c.pro._id ? c.pro._id.toString() : c.pro.toString();
+      if (!proMap[pid]) {
+        proMap[pid] = {
+          proId: pid,
+          name: c.proName || (c.pro.name || 'PRO Officer'),
+          designation: (c.pro && c.pro.designation) || 'PRO Officer',
+          area: (c.pro && c.pro.area) || '—',
+          status: (c.pro && c.pro.status) || 'active',
+          joiningMonth: (c.pro && c.pro.joiningMonth) || null,
+          joiningYear: (c.pro && c.pro.joiningYear) || null,
+          monthlyAmounts: monthLabels.reduce((acc, lbl) => {
+            acc[lbl] = 0;
+            return acc;
+          }, {}),
+          total: 0,
+          activeMonthsCount: 0,
+          average: 0
+        };
+      }
+
+      const mMatch = monthsList.find(m => {
+        if (m.year && c.year) {
+          return m.month === c.month && Number(m.year) === Number(c.year);
+        }
+        return m.month === c.month;
+      }) || monthsList.find(m => m.month === c.month);
+
+      if (mMatch && c.month) {
+        const amt = (c.totalAmount !== undefined && c.totalAmount !== null) ? c.totalAmount : ((c.amount || 0) + (c.additionalAmount || 0));
+        proMap[pid].monthlyAmounts[mMatch.label] = (proMap[pid].monthlyAmounts[mMatch.label] || 0) + amt;
+      }
+    });
+
+    const rows = Object.values(proMap).map(p => {
+      let total = 0;
+      let activeMonths = 0;
+      monthLabels.forEach(lbl => {
+        const val = p.monthlyAmounts[lbl] || 0;
+        total += val;
+        if (val > 0) activeMonths++;
+      });
+      const avgDivisor = Math.max(1, monthLabels.length);
+      const average = Math.round(total / avgDivisor);
+      const averageActive = activeMonths > 0 ? Math.round(total / activeMonths) : 0;
+      return {
+        ...p,
+        total,
+        activeMonthsCount: activeMonths,
+        average,
+        averageActive
+      };
+    });
+
+    rows.sort((a, b) => b.total - a.total);
+    rows.forEach((r, idx) => {
+      r.rank = idx + 1;
+    });
+
+    const monthTotals = monthLabels.reduce((acc, lbl) => {
+      acc[lbl] = rows.reduce((sum, r) => sum + (r.monthlyAmounts[lbl] || 0), 0);
+      return acc;
+    }, {});
+
+    const grandTotal = rows.reduce((sum, r) => sum + r.total, 0);
+    const grandAverage = Math.round(grandTotal / Math.max(1, monthLabels.length));
+    const totalPros = rows.length;
+    const contributingPros = rows.filter(r => r.total > 0).length;
+
+    res.json({
+      success: true,
+      data: {
+        periodLabel: duration.periodLabel,
+        months: monthLabels,
+        rows,
+        monthTotals,
+        grandTotal,
+        grandAverage,
+        totalPros,
+        contributingPros
+      }
+    });
+  } catch (err) {
+    console.error('Error in pro-monthly-report:', err);
     res.status(500).json({ success: false, message: err.message });
   }
 });

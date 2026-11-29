@@ -105,16 +105,38 @@ function resolveDurationBoundaries(periodType, customRange, fySelection, now = n
     }
   } 
   else if (pType === 'custom') {
-    startDate = customRange?.startDate ? new Date(customRange.startDate) : new Date(Date.UTC(currentYear, currentMonthIdx - 5, 1));
-    endDate = customRange?.endDate ? new Date(customRange.endDate + 'T23:59:59.999Z') : new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
+    let startStr = customRange?.startDate || (customRange?.startMonth ? `${customRange.startMonth}-01` : null);
+    let endStr = customRange?.endDate;
+    if (!endStr && customRange?.endMonth) {
+      const [ey, em] = customRange.endMonth.split('-').map(Number);
+      const lastDay = new Date(Date.UTC(ey, em, 0)).getUTCDate();
+      endStr = `${customRange.endMonth}-${String(lastDay).padStart(2, '0')}`;
+    }
+
+    startDate = startStr ? new Date(startStr) : new Date(Date.UTC(currentYear, currentMonthIdx - 5, 1));
+    endDate = endStr ? new Date(endStr.includes('T') ? endStr : endStr + 'T23:59:59.999Z') : new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
     
     const diffMs = Math.max(86400000, endDate.getTime() - startDate.getTime());
     prevEndDate = new Date(startDate.getTime() - 1);
     prevStartDate = new Date(prevEndDate.getTime() - diffMs);
     
-    const fmt = (d) => `${d.getUTCDate()} ${MONTHS_CALENDAR_MAP[d.getUTCMonth()].slice(0, 3)} ${d.getUTCFullYear()}`;
-    periodLabel = `${fmt(startDate)} – ${fmt(endDate)}`;
-    prevPeriodLabel = `${fmt(prevStartDate)} – ${fmt(prevEndDate)}`;
+    // Check if range is aligned to full calendar months
+    const isStartFirst = startDate.getUTCDate() === 1;
+    const isEndLast = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth() + 1, 0)).getUTCDate() === endDate.getUTCDate();
+
+    if (isStartFirst && isEndLast) {
+      const startLbl = `${MONTHS_CALENDAR_MAP[startDate.getUTCMonth()].slice(0, 3)} ${startDate.getUTCFullYear()}`;
+      const endLbl = `${MONTHS_CALENDAR_MAP[endDate.getUTCMonth()].slice(0, 3)} ${endDate.getUTCFullYear()}`;
+      periodLabel = startLbl === endLbl ? startLbl : `${startLbl} – ${endLbl}`;
+
+      const prevStartLbl = `${MONTHS_CALENDAR_MAP[prevStartDate.getUTCMonth()].slice(0, 3)} ${prevStartDate.getUTCFullYear()}`;
+      const prevEndLbl = `${MONTHS_CALENDAR_MAP[prevEndDate.getUTCMonth()].slice(0, 3)} ${prevEndDate.getUTCFullYear()}`;
+      prevPeriodLabel = prevStartLbl === prevEndLbl ? prevStartLbl : `${prevStartLbl} – ${prevEndLbl}`;
+    } else {
+      const fmt = (d) => `${d.getUTCDate()} ${MONTHS_CALENDAR_MAP[d.getUTCMonth()].slice(0, 3)} ${d.getUTCFullYear()}`;
+      periodLabel = `${fmt(startDate)} – ${fmt(endDate)}`;
+      prevPeriodLabel = `${fmt(prevStartDate)} – ${fmt(prevEndDate)}`;
+    }
     
     let cur = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), 1));
     const endMonth = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), 1));

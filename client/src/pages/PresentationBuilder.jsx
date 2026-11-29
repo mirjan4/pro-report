@@ -53,7 +53,7 @@ const DURATION_PRESETS = [
   { id: 'last6Months', label: 'Last 6 Months', desc: 'Half-yearly performance' },
   { id: 'last12Months', label: 'Last 12 Months', desc: 'Full rolling year' },
   { id: 'financialYear', label: 'Financial Year', desc: 'April to March fiscal cycle' },
-  { id: 'custom', label: 'Custom Date Range', desc: 'Specific start & end dates' }
+  { id: 'custom', label: 'Custom Month Range', desc: 'Specific start & end months' }
 ];
 
 // Custom Recharts Tooltip Component
@@ -84,11 +84,20 @@ const CustomRupeeTooltip = ({ active, payload, label }) => {
 const PresentationBuilder = () => {
   const { financialYears, selectedFY, modules } = useApp();
 
+  // Default 6-month window ending in current month
+  const now = new Date();
+  const initEndMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const pastDate = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+  const initStartMonth = `${pastDate.getFullYear()}-${String(pastDate.getMonth() + 1).padStart(2, '0')}`;
+  const initEndLastDay = new Date(Date.UTC(now.getFullYear(), now.getMonth() + 1, 0)).getUTCDate();
+
   // Core Reporting Duration & Filter State
   const [periodType, setPeriodType] = useState('last6Months');
   const [customRange, setCustomRange] = useState({
-    startDate: new Date(new Date().setMonth(new Date().getMonth() - 5)).toISOString().split('T')[0],
-    endDate: new Date().toISOString().split('T')[0]
+    startMonth: initStartMonth,
+    endMonth: initEndMonth,
+    startDate: `${initStartMonth}-01`,
+    endDate: `${initEndMonth}-${String(initEndLastDay).padStart(2, '0')}`
   });
   const [fySelection, setFySelection] = useState('all');
   const [moduleSelection, setModuleSelection] = useState('all');
@@ -160,9 +169,13 @@ const PresentationBuilder = () => {
     fetchAnalyticsData();
   }, [periodType, fySelection, moduleSelection, proFilter]);
 
-  // Manual Trigger for Custom Date Range change
+  // Manual Trigger for Custom Month Range change
   const handleApplyCustomRange = () => {
     if (periodType === 'custom') {
+      if (customRange.startMonth && customRange.endMonth && customRange.startMonth > customRange.endMonth) {
+        alert('Start month cannot be after End month. Please select a valid month range.');
+        return;
+      }
       fetchAnalyticsData();
     }
   };
@@ -1070,33 +1083,59 @@ const PresentationBuilder = () => {
             </div>
           )}
 
-          {/* Conditional: Custom Date Range Pickers */}
+          {/* Conditional: Custom Month Range Pickers */}
           {periodType === 'custom' && (
-            <div className="md:col-span-2 flex items-center gap-2">
-              <div className="flex-1">
-                <label className="text-[11px] text-gray-400 block mb-1 font-semibold">Start Date</label>
+            <div className="md:col-span-2 flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <div className="flex-1 min-w-[130px]">
+                <label className="text-[11px] text-gray-400 block mb-1 font-semibold flex items-center gap-1">
+                  <Calendar className="w-3 h-3 text-[#F5C518]" />
+                  <span>Start Month</span>
+                </label>
                 <input
-                  type="date"
-                  value={customRange.startDate}
-                  onChange={(e) => setCustomRange(prev => ({ ...prev, startDate: e.target.value }))}
-                  className="w-full bg-[#0D1B2A] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#F5C518]"
+                  type="month"
+                  value={customRange.startMonth || customRange.startDate?.slice(0, 7) || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    setCustomRange(prev => ({
+                      ...prev,
+                      startMonth: val,
+                      startDate: `${val}-01`
+                    }));
+                  }}
+                  className="w-full bg-[#0D1B2A] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#F5C518] [color-scheme:dark] cursor-pointer"
                 />
               </div>
-              <div className="flex-1">
-                <label className="text-[11px] text-gray-400 block mb-1 font-semibold">End Date</label>
+              <div className="flex-1 min-w-[130px]">
+                <label className="text-[11px] text-gray-400 block mb-1 font-semibold flex items-center gap-1">
+                  <Calendar className="w-3 h-3 text-[#F5C518]" />
+                  <span>End Month</span>
+                </label>
                 <input
-                  type="date"
-                  value={customRange.endDate}
-                  onChange={(e) => setCustomRange(prev => ({ ...prev, endDate: e.target.value }))}
-                  className="w-full bg-[#0D1B2A] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#F5C518]"
+                  type="month"
+                  value={customRange.endMonth || customRange.endDate?.slice(0, 7) || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const [y, m] = val.split('-').map(Number);
+                    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+                    setCustomRange(prev => ({
+                      ...prev,
+                      endMonth: val,
+                      endDate: `${val}-${String(lastDay).padStart(2, '0')}`
+                    }));
+                  }}
+                  className="w-full bg-[#0D1B2A] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#F5C518] [color-scheme:dark] cursor-pointer"
                 />
               </div>
-              <div className="pt-5">
+              <div className="pt-4 sm:pt-5 w-full sm:w-auto">
                 <button
+                  type="button"
                   onClick={handleApplyCustomRange}
-                  className="px-4 py-2 rounded-xl bg-[#00A896] hover:bg-[#028090] text-white text-xs font-bold transition cursor-pointer"
+                  className="w-full sm:w-auto px-4 py-2 rounded-xl bg-[#00A896] hover:bg-[#028090] text-white text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 shadow-md whitespace-nowrap"
                 >
-                  Apply
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Apply Range</span>
                 </button>
               </div>
             </div>
