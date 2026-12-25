@@ -49,9 +49,9 @@ const formatRupeeShort = (val) => {
 const DURATION_PRESETS = [
   { id: 'thisMonth', label: 'This Month', desc: 'Current active calendar month' },
   { id: 'prevMonth', label: 'Previous Month', desc: 'Most recently closed month' },
-  { id: 'last3Months', label: 'Last 3 Months', desc: 'Recent quarter performance' },
-  { id: 'last6Months', label: 'Last 6 Months', desc: 'Half-yearly performance' },
-  { id: 'last12Months', label: 'Last 12 Months', desc: 'Full rolling year' },
+  { id: 'last3Months', label: 'Last 3 Months', desc: '3 completed months (excl. current)' },
+  { id: 'last6Months', label: 'Last 6 Months', desc: '6 completed months (excl. current)' },
+  { id: 'last12Months', label: 'Last 12 Months', desc: '12 completed months (excl. current)' },
   { id: 'financialYear', label: 'Financial Year', desc: 'April to March fiscal cycle' },
   { id: 'custom', label: 'Custom Month Range', desc: 'Specific start & end months' }
 ];
@@ -62,11 +62,16 @@ const CustomRupeeTooltip = ({ active, payload, label }) => {
     return (
       <div className="bg-[#0D1B2A] border border-[#F5C518]/30 rounded-xl p-3 shadow-2xl backdrop-blur-md text-xs">
         <p className="font-bold text-[#F5C518] mb-1.5">{label}</p>
-        {payload.map((entry, idx) => (
+        {payload.map((entry, idx) => {
+          const displayName =
+            entry.dataKey === 'prevPeriodAmount' && entry.payload?.prevMonthLabel
+              ? `Previous (${entry.payload.prevMonthLabel})`
+              : entry.name;
+          return (
           <div key={idx} className="flex items-center justify-between gap-4 py-0.5">
             <span className="flex items-center gap-1.5 text-gray-300">
               <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: entry.color || entry.fill }} />
-              {entry.name}:
+              {displayName}:
             </span>
             <span className="font-bold text-white font-mono">
               {typeof entry.value === 'number' && entry.name.toLowerCase().includes('%')
@@ -74,7 +79,8 @@ const CustomRupeeTooltip = ({ active, payload, label }) => {
                 : formatRupee(entry.value)}
             </span>
           </div>
-        ))}
+          );
+        })}
       </div>
     );
   }
@@ -100,6 +106,7 @@ const PresentationBuilder = () => {
     endDate: `${initEndMonth}-${String(initEndLastDay).padStart(2, '0')}`
   });
   const [fySelection, setFySelection] = useState('all');
+  const [comparisonMode, setComparisonMode] = useState('prevYear'); // 'prevYear' | 'prevPeriod'
   const [moduleSelection, setModuleSelection] = useState('all');
   const [proFilter, setProFilter] = useState('all');
 
@@ -108,6 +115,7 @@ const PresentationBuilder = () => {
   const [chartType, setChartType] = useState('bar'); // 'bar' | 'line' for PRO individual graphs
   const [proSearchQuery, setProSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('rank'); // 'rank', 'collection_desc', 'collection_asc', 'growth_desc', 'name'
+  const [selectedGrowthPro, setSelectedGrowthPro] = useState(null);
 
   // Analytics Compilation Data State
   const [data, setData] = useState(null);
@@ -145,7 +153,8 @@ const PresentationBuilder = () => {
       const payload = {
         periodType,
         customRange: periodType === 'custom' ? customRange : undefined,
-        financialYear: periodType === 'financialYear' ? fySelection : undefined,
+        financialYear: fySelection !== 'all' ? fySelection : undefined,
+        comparisonMode,
         module: moduleSelection !== 'all' ? moduleSelection : undefined,
         pro: proFilter !== 'all' ? proFilter : undefined
       };
@@ -167,7 +176,7 @@ const PresentationBuilder = () => {
 
   useEffect(() => {
     fetchAnalyticsData();
-  }, [periodType, fySelection, moduleSelection, proFilter]);
+  }, [periodType, fySelection, moduleSelection, proFilter, comparisonMode]);
 
   // Manual Trigger for Custom Month Range change
   const handleApplyCustomRange = () => {
@@ -882,7 +891,8 @@ const PresentationBuilder = () => {
         title: deckTitle,
         periodType,
         customRange: periodType === 'custom' ? customRange : undefined,
-        financialYear: periodType === 'financialYear' ? fySelection : undefined,
+        financialYear: fySelection !== 'all' ? fySelection : undefined,
+        comparisonMode,
         module: moduleSelection !== 'all' ? moduleSelection : undefined,
         liveData: true,
         accessControl: {
@@ -1371,12 +1381,42 @@ const PresentationBuilder = () => {
                   </h3>
                   <p className="text-xs text-gray-400">Total collections per month with month-on-month trend</p>
                 </div>
-                <div className="flex items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  {/* Comparison Mode Toggle: Prev Year (YoY) vs Prev Period */}
+                  <div className="flex items-center gap-1 bg-[#0D1B2A] p-0.5 rounded-lg border border-white/10 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setComparisonMode('prevYear')}
+                      className={`px-2 py-1 rounded-md font-bold transition cursor-pointer ${
+                        comparisonMode === 'prevYear'
+                          ? 'bg-[#F5C518] text-[#0D1B2A] shadow-sm'
+                          : 'text-gray-400 hover:text-white'
+                      }`}
+                      title="Compare against the same month(s) in the previous financial year"
+                    >
+                      Prev Year
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setComparisonMode('prevPeriod')}
+                      className={`px-2 py-1 rounded-md font-bold transition cursor-pointer ${
+                        comparisonMode === 'prevPeriod'
+                          ? 'bg-[#F5C518] text-[#0D1B2A] shadow-sm'
+                          : 'text-gray-400 hover:text-white'
+                      }`}
+                      title="Compare against the immediately preceding period of equal length"
+                    >
+                      Prev Period
+                    </button>
+                  </div>
                   <span className="flex items-center gap-1.5 text-gray-300">
                     <span className="w-3 h-3 rounded-full bg-[#00A896]" /> Total Collection (₹)
                   </span>
                   <span className="flex items-center gap-1.5 text-gray-300">
-                    <span className="w-3 h-3 rounded-full bg-[#F5C518]" /> Previous Period
+                    <span className="w-3 h-3 rounded-full bg-[#F5C518]" /> {comparisonMode === 'prevYear' ? 'Prev Year' : 'Prev Period'}
+                    {data.duration?.prevPeriodLabel && (
+                      <span className="text-[10px] text-gray-400">({data.duration.prevPeriodLabel})</span>
+                    )}
                   </span>
                 </div>
               </div>
@@ -1407,7 +1447,7 @@ const PresentationBuilder = () => {
                     <Line
                       type="monotone"
                       dataKey="prevPeriodAmount"
-                      name="Prior Period Equivalent"
+                      name="Previous Period"
                       stroke="#F5C518"
                       strokeWidth={2.5}
                       dot={{ r: 4, fill: '#F5C518' }}
@@ -1634,14 +1674,21 @@ const PresentationBuilder = () => {
                           {formatRupee(pro.avgMonthly)}
                         </span>
                       </div>
-                      <div>
-                        <span className="text-[9px] uppercase font-bold text-gray-400 block">Growth</span>
-                        <span className={`text-xs font-bold font-mono block mt-0.5 ${
+                      <button
+                        type="button"
+                        onClick={() => setSelectedGrowthPro(pro)}
+                        className="rounded-lg px-1.5 py-0.5 -my-0.5 hover:bg-white/10 transition cursor-pointer group border border-transparent hover:border-[#F5C518]/30"
+                        title="Click to view full period summary & month-by-month comparison"
+                      >
+                        <span className="text-[9px] uppercase font-bold text-gray-400 group-hover:text-[#F5C518] block transition">
+                          Growth ↗
+                        </span>
+                        <span className={`text-xs font-bold font-mono block mt-0.5 underline decoration-dotted underline-offset-2 ${
                           pro.growthPct > 0 ? 'text-emerald-400' : (pro.growthPct < 0 ? 'text-rose-400' : 'text-gray-400')
                         }`}>
                           {pro.growthText || 'N/A'}
                         </span>
-                      </div>
+                      </button>
                     </div>
 
                     {/* Highest Month Badge */}
@@ -2374,7 +2421,12 @@ const PresentationBuilder = () => {
                   <th className="p-3">Category / Area</th>
                   <th className="p-3 text-right">Monthly Avg</th>
                   <th className="p-3 text-right">Highest Month</th>
-                  <th className="p-3 text-right">Prior Collection</th>
+                  <th className="p-3 text-right">
+                    <div>Prior Collection</div>
+                    {data.duration?.prevPeriodLabel && (
+                      <div className="text-[9px] font-normal normal-case text-gray-500 mt-0.5">{data.duration.prevPeriodLabel}</div>
+                    )}
+                  </th>
                   <th className="p-3 text-right">Growth %</th>
                   <th className="p-3 text-right">Contribution %</th>
                   <th className="p-3 text-right text-[#F5C518]">Total Collection</th>
@@ -2481,6 +2533,296 @@ const PresentationBuilder = () => {
           )}
         </div>
       )}
+
+      {/* PRO Period Growth Summary Modal */}
+      <AnimatePresence>
+        {selectedGrowthPro && (() => {
+          const pro = selectedGrowthPro;
+          const diffAmt = pro.diffAmount !== undefined ? pro.diffAmount : (pro.totalCollection - (pro.prevTotal || 0));
+          const isPositive = diffAmt > 0;
+          const isNegative = diffAmt < 0;
+          const monthlyRows = pro.monthlyData || [];
+          const activeMonths = pro.activeMonthsCount !== undefined
+            ? pro.activeMonthsCount
+            : monthlyRows.filter(m => (m.total || m.amount || 0) > 0).length;
+          const prevAvg = pro.prevAvgMonthly !== undefined
+            ? pro.prevAvgMonthly
+            : Math.round((pro.prevTotal || 0) / Math.max(1, data?.duration?.numMonths || monthlyRows.length || 1));
+
+          return (
+            <motion.div
+              key="pro-growth-modal-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSelectedGrowthPro(null)}
+              className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            >
+              <motion.div
+                key="pro-growth-modal-card"
+                initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 12 }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0B1424] border border-white/15 shadow-2xl p-5 sm:p-6 space-y-5"
+              >
+                {/* Header */}
+                <div className="flex items-start justify-between gap-3 pb-4 border-b border-white/10">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        pro.rank === 1 ? 'bg-[#F5C518] text-[#0A0F1D]' : 'bg-white/10 text-gray-200'
+                      }`}>
+                        #{pro.rank}
+                      </span>
+                      <h3 className="text-lg sm:text-xl font-extrabold text-white">{pro.name}</h3>
+                      <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#00A896]/15 border border-[#00A896]/30 text-[#00A896] font-bold">
+                        {pro.contributionPct}% share
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-400 mt-1">
+                      {pro.designation || 'PRO Officer'} • {pro.area || pro.category || 'General'}
+                    </p>
+                    <p className="text-[11px] text-[#F5C518] font-semibold mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>{data?.duration?.periodLabel}</span>
+                      <span className="text-gray-500">vs</span>
+                      <span className="text-gray-300">
+                        {comparisonMode === 'prevYear' ? 'Prev Year' : 'Prev Period'} ({data?.duration?.prevPeriodLabel})
+                      </span>
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGrowthPro(null)}
+                    className="p-2 rounded-xl bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition cursor-pointer shrink-0"
+                    aria-label="Close summary"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* 4 Headline Comparison Cards */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-[#00A896]/30">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Current Total</span>
+                    <span className="text-base sm:text-lg font-black text-[#00A896] font-mono block mt-1">
+                      {formatRupee(pro.totalCollection)}
+                    </span>
+                    <span className="text-[10px] text-gray-400 block mt-1">
+                      Takaful: {formatRupeeShort(pro.takafulAmount || 0)} • Addl: {formatRupeeShort(pro.additionalAmount || 0)}
+                    </span>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-[#F5C518]/30">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                      {comparisonMode === 'prevYear' ? 'Prev Year Total' : 'Prev Period Total'}
+                    </span>
+                    <span className="text-base sm:text-lg font-black text-[#F5C518] font-mono block mt-1">
+                      {formatRupee(pro.prevTotal || 0)}
+                    </span>
+                    <span className="text-[10px] text-gray-400 block mt-1">
+                      Takaful: {formatRupeeShort(pro.prevTakafulAmount || 0)} • Addl: {formatRupeeShort(pro.prevAdditionalAmount || 0)}
+                    </span>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Net Difference</span>
+                    <span className={`text-base sm:text-lg font-black font-mono block mt-1 ${
+                      isPositive ? 'text-emerald-400' : (isNegative ? 'text-rose-400' : 'text-gray-300')
+                    }`}>
+                      {isPositive ? '+' : ''}{formatRupee(diffAmt)}
+                    </span>
+                    <span className="text-[10px] text-gray-400 block mt-1">
+                      {isPositive ? 'Increase over prior' : (isNegative ? 'Decrease vs prior' : 'No change')}
+                    </span>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Growth Rate</span>
+                    <span className={`text-base sm:text-lg font-black font-mono flex items-center gap-1 mt-1 ${
+                      pro.growthPct > 0 ? 'text-emerald-400' : (pro.growthPct < 0 ? 'text-rose-400' : 'text-gray-300')
+                    }`}>
+                      {pro.growthPct > 0 && <TrendingUp className="w-4 h-4" />}
+                      {pro.growthPct < 0 && <TrendingDown className="w-4 h-4" />}
+                      {pro.growthText || 'N/A'}
+                    </span>
+                    <span className="text-[10px] text-gray-400 block mt-1">
+                      {data?.duration?.numMonths || monthlyRows.length} reporting month{(data?.duration?.numMonths || monthlyRows.length) === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Quick Stats Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                  <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/5">
+                    <span className="text-[9px] uppercase font-bold text-gray-400 block">Monthly Avg</span>
+                    <span className="text-xs font-bold text-white font-mono mt-0.5 block">{formatRupee(pro.avgMonthly)}</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/5">
+                    <span className="text-[9px] uppercase font-bold text-gray-400 block">Prev Monthly Avg</span>
+                    <span className="text-xs font-bold text-gray-300 font-mono mt-0.5 block">{formatRupee(prevAvg)}</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/5">
+                    <span className="text-[9px] uppercase font-bold text-gray-400 block">Best Month</span>
+                    <span className="text-xs font-bold text-emerald-400 font-mono mt-0.5 block">
+                      {pro.highestMonth?.amount > 0 ? `${pro.highestMonth.label} (${formatRupeeShort(pro.highestMonth.amount)})` : '—'}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/5">
+                    <span className="text-[9px] uppercase font-bold text-gray-400 block">Active Months</span>
+                    <span className="text-xs font-bold text-white font-mono mt-0.5 block">
+                      {activeMonths} / {monthlyRows.length}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Mini Current vs Previous Comparison Chart */}
+                {monthlyRows.length > 0 && (
+                  <div className="p-4 rounded-xl bg-white/[0.02] border border-white/10">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-gray-300">
+                        Monthly Comparison Trend
+                      </h4>
+                      <div className="flex items-center gap-3 text-[11px] text-gray-400">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-full bg-[#00A896]" /> Current
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-full bg-[#F5C518]" /> {comparisonMode === 'prevYear' ? 'Prev Year' : 'Prev Period'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-52 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <ComposedChart data={monthlyRows} margin={{ top: 8, right: 10, left: 0, bottom: 5 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                          <XAxis dataKey="label" stroke="#94A3B8" fontSize={10} tickLine={false} />
+                          <YAxis
+                            stroke="#94A3B8"
+                            fontSize={10}
+                            tickLine={false}
+                            tickFormatter={(v) => v >= 100000 ? `${(v / 100000).toFixed(1)}L` : (v >= 1000 ? `${(v / 1000).toFixed(0)}K` : v)}
+                          />
+                          <Tooltip content={<CustomRupeeTooltip />} />
+                          <Bar dataKey="total" name="Current" fill="#00A896" radius={[5, 5, 0, 0]} />
+                          <Line
+                            type="monotone"
+                            dataKey="prevPeriodAmount"
+                            name="Previous Period"
+                            stroke="#F5C518"
+                            strokeWidth={2.5}
+                            dot={{ r: 3.5, fill: '#F5C518' }}
+                          />
+                        </ComposedChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                {/* Month-by-Month Summary Table */}
+                <div className="overflow-x-auto rounded-xl border border-white/10">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="bg-white/5 text-gray-400 uppercase font-bold border-b border-white/10 text-[10px]">
+                        <th className="p-2.5">Month</th>
+                        <th className="p-2.5 text-right">Current</th>
+                        <th className="p-2.5 text-center">Compared To</th>
+                        <th className="p-2.5 text-right">Previous</th>
+                        <th className="p-2.5 text-right">Change</th>
+                        <th className="p-2.5 text-right">Growth %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {monthlyRows.map((m) => {
+                        const mPrev = m.prevPeriodAmount || 0;
+                        const mCur = m.total || m.amount || 0;
+                        const mDiff = m.change !== undefined ? m.change : (mCur - mPrev);
+                        const mGrowth = m.growthPct !== undefined
+                          ? m.growthPct
+                          : (mPrev > 0 ? Number((((mCur - mPrev) / mPrev) * 100).toFixed(1)) : null);
+                        const mGrowthText = mPrev > 0 ? `${mGrowth >= 0 ? '+' : ''}${mGrowth}%` : (mCur > 0 ? 'New' : 'N/A');
+
+                        return (
+                          <tr key={m.key || m.label} className="hover:bg-white/[0.03] text-gray-300">
+                            <td className="p-2.5 font-bold text-white">{m.label}</td>
+                            <td className="p-2.5 text-right font-mono font-bold text-[#00A896]">{formatRupee(mCur)}</td>
+                            <td className="p-2.5 text-center text-[10px] text-gray-400">{m.prevMonthLabel || '—'}</td>
+                            <td className="p-2.5 text-right font-mono text-gray-300">{formatRupee(mPrev)}</td>
+                            <td className={`p-2.5 text-right font-mono font-semibold ${
+                              mDiff > 0 ? 'text-emerald-400' : (mDiff < 0 ? 'text-rose-400' : 'text-gray-400')
+                            }`}>
+                              {mDiff > 0 ? '+' : ''}{formatRupee(mDiff)}
+                            </td>
+                            <td className="p-2.5 text-right">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
+                                mGrowth > 0 ? 'bg-emerald-500/15 text-emerald-400' : (mGrowth < 0 ? 'bg-rose-500/15 text-rose-400' : 'bg-white/5 text-gray-400')
+                              }`}>
+                                {mGrowthText}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {/* Total Row */}
+                      <tr className="bg-white/5 font-bold border-t border-white/15">
+                        <td className="p-2.5 text-white uppercase">Total</td>
+                        <td className="p-2.5 text-right font-mono text-[#00A896]">{formatRupee(pro.totalCollection)}</td>
+                        <td className="p-2.5 text-center text-[10px] text-gray-400">{data?.duration?.prevPeriodLabel || '—'}</td>
+                        <td className="p-2.5 text-right font-mono text-[#F5C518]">{formatRupee(pro.prevTotal || 0)}</td>
+                        <td className={`p-2.5 text-right font-mono ${
+                          isPositive ? 'text-emerald-400' : (isNegative ? 'text-rose-400' : 'text-gray-300')
+                        }`}>
+                          {isPositive ? '+' : ''}{formatRupee(diffAmt)}
+                        </td>
+                        <td className="p-2.5 text-right">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
+                            pro.growthPct > 0 ? 'bg-emerald-500/20 text-emerald-400' : (pro.growthPct < 0 ? 'bg-rose-500/20 text-rose-400' : 'bg-white/10 text-gray-300')
+                          }`}>
+                            {pro.growthText || 'N/A'}
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Additional Collection Heads Breakdown */}
+                {pro.headBreakdown && pro.headBreakdown.length > 0 && (
+                  <div className="p-4 rounded-xl bg-white/[0.02] border border-white/10 space-y-2.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-300">
+                      Additional Collections Breakdown
+                    </h4>
+                    <div className="flex flex-wrap gap-2">
+                      {pro.headBreakdown.map(h => (
+                        <div
+                          key={h.head}
+                          className="px-3 py-1.5 rounded-lg bg-[#0D1B2A] border border-white/10 text-xs flex items-center gap-2"
+                        >
+                          <span className="text-gray-300 font-semibold">{h.head}:</span>
+                          <span className="text-[#F5C518] font-mono font-bold">{formatRupee(h.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Footer */}
+                <div className="flex items-center justify-end pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGrowthPro(null)}
+                    className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
 
     </div>
   );

@@ -14,6 +14,11 @@ const PresentationSchema = new mongoose.Schema({
     type: String,
     default: 'last6Months'
   },
+  comparisonMode: {
+    type: String,
+    enum: ['prevYear', 'prevPeriod'],
+    default: 'prevYear'
+  },
   customRange: {
     startDate: { type: String },
     endDate: { type: String }

@@ -19,9 +19,9 @@ const MONTHS = ['April','May','June','July','August','September','October','Nove
 const DURATION_PRESETS = [
   { id: 'thisMonth', label: 'This Month', desc: 'Current active month' },
   { id: 'prevMonth', label: 'Previous Month', desc: 'Most recently closed month' },
-  { id: 'last3Months', label: 'Last 3 Months', desc: 'Recent quarter' },
-  { id: 'last6Months', label: 'Last 6 Months', desc: 'Half-yearly performance' },
-  { id: 'last12Months', label: 'Last 12 Months', desc: 'Full rolling year' },
+  { id: 'last3Months', label: 'Last 3 Months', desc: '3 completed months (excl. current)' },
+  { id: 'last6Months', label: 'Last 6 Months', desc: '6 completed months (excl. current)' },
+  { id: 'last12Months', label: 'Last 12 Months', desc: '12 completed months (excl. current)' },
   { id: 'financialYear', label: 'Financial Year', desc: 'April to March fiscal cycle' },
   { id: 'custom', label: 'Custom Month Range', desc: 'Specific start & end months' }
 ];

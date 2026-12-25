@@ -153,8 +153,69 @@ const Reports = () => {
     fetchReport();
   }, [periodType, selectedMonth, selectedYear, selectedFYId, fromDate, toDate, selectedModule]);
 
-  // EXPORT TO EXCEL
-  const handleExportExcel = () => {
+  // Helper: sanitize Excel worksheet tab names (max 31 chars, no invalid chars)
+  const sanitizeSheetName = (name, usedNames = new Set()) => {
+    const cleaned = String(name || 'Sheet')
+      .replace(/[\\/?*[\]:]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 31) || 'Sheet';
+    let candidate = cleaned;
+    let suffix = 1;
+    while (usedNames.has(candidate.toLowerCase())) {
+      const tag = ` (${suffix++})`;
+      candidate = cleaned.slice(0, 31 - tag.length) + tag;
+    }
+    usedNames.add(candidate.toLowerCase());
+    return candidate;
+  };
+
+  // Helper: resolve chronological list of { month, year, label } for multi-month reports
+  const getMonthsForRange = () => {
+    const CALENDAR_MONTHS = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    if (periodType === 'fy') {
+      const fyObj = financialYears.find(fy => fy._id === selectedFYId);
+      const startYr = fyObj ? fyObj.startYear : new Date().getFullYear();
+      return MONTHS.map((m, idx) => {
+        const yr = idx >= 9 ? startYr + 1 : startYr;
+        return { month: m, year: yr, label: `${m.slice(0, 3)} ${yr}` };
+      });
+    }
+    if (periodType === 'year') {
+      const yr = Number(selectedYear) || new Date().getFullYear();
+      return CALENDAR_MONTHS.map((m) => ({
+        month: m,
+        year: yr,
+        label: `${m.slice(0, 3)} ${yr}`
+      }));
+    }
+    if (periodType === 'custom' && fromDate && toDate) {
+      const [sY, sM] = fromDate.split('-').map(Number);
+      const [eY, eM] = toDate.split('-').map(Number);
+      if (!sY || !sM || !eY || !eM) return [];
+      const cur = new Date(Date.UTC(sY, sM - 1, 1));
+      const end = new Date(Date.UTC(eY, eM - 1, 1));
+      const list = [];
+      let safety = 0;
+      while (cur <= end && safety < 60) {
+        const mIdx = cur.getUTCMonth();
+        const yr = cur.getUTCFullYear();
+        const mName = CALENDAR_MONTHS[mIdx];
+        list.push({ month: mName, year: yr, label: `${mName.slice(0, 3)} ${yr}` });
+        cur.setUTCMonth(cur.getUTCMonth() + 1);
+        safety++;
+      }
+      // Only create separate monthly tabs if the custom range covers multiple months
+      return list.length > 1 ? list : [];
+    }
+    return [];
+  };
+
+  // EXPORT TO EXCEL (Executive A4 Narrow Layout + Multi-Sheet Monthly Tabs for Yearly/Range)
+  const handleExportExcel = async () => {
     if (!report) return;
     setExportingExcel(true);
     try {
@@ -162,507 +223,661 @@ const Reports = () => {
       if (!XLSX || !XLSX.utils) {
         throw new Error('Excel library (xlsx-js-style) could not be initialized.');
       }
-      const workbook = XLSX.utils.book_new();
+
+      // Reusable Executive Borders
+      const thinBorder = { style: 'thin', color: { rgb: '94A3B8' } };
+      const navyMed = { style: 'medium', color: { rgb: '0D1B2A' } };
+      const slateThin = { style: 'thin', color: { rgb: '475569' } };
+      const cellBorders = { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder };
 
       // Excel Styles Definition (xlsx-js-style format)
       const styles = {
         title: {
           fill: { patternType: 'solid', fgColor: { rgb: '0D1B2A' } },
-          font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: 'F5C518' } },
+          font: { name: 'Calibri', sz: 15, bold: true, color: { rgb: 'F5C518' } },
           alignment: { horizontal: 'center', vertical: 'center' }
         },
         subtitle: {
           fill: { patternType: 'solid', fgColor: { rgb: '0D1B2A' } },
-          font: { name: 'Calibri', sz: 10, color: { rgb: 'DCDCDC' } },
+          font: { name: 'Calibri', sz: 10, color: { rgb: 'E2E8F0' } },
           alignment: { horizontal: 'center', vertical: 'center' }
         },
         sectionHeader: {
-          font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: '0D1B2A' } },
-          alignment: { horizontal: 'left', vertical: 'center' }
+          fill: { patternType: 'solid', fgColor: { rgb: 'EEF2F7' } },
+          font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: '0D1B2A' } },
+          border: { top: slateThin, bottom: navyMed, left: slateThin, right: slateThin },
+          alignment: { horizontal: 'left', vertical: 'center', indent: 1 }
         },
         sideSectionTitle: {
-          font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: '0D1B2A' } },
-          alignment: { horizontal: 'left', vertical: 'center' }
+          fill: { patternType: 'solid', fgColor: { rgb: 'EEF2F7' } },
+          font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: '0D1B2A' } },
+          border: { top: slateThin, bottom: navyMed, left: slateThin, right: slateThin },
+          alignment: { horizontal: 'left', vertical: 'center', indent: 1 }
         },
         tableHeader: {
-          fill: { patternType: 'solid', fgColor: { rgb: 'F3F4F6' } },
-          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
-          alignment: { horizontal: 'center', vertical: 'center' }
+          fill: { patternType: 'solid', fgColor: { rgb: 'E5E7EB' } },
+          font: { name: 'Calibri', sz: 9.5, bold: true, color: { rgb: '0D1B2A' } },
+          border: { top: slateThin, bottom: navyMed, left: thinBorder, right: thinBorder },
+          alignment: { horizontal: 'center', vertical: 'center', wrapText: true }
         },
         tableHeaderLeft: {
-          fill: { patternType: 'solid', fgColor: { rgb: 'F3F4F6' } },
-          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
-          alignment: { horizontal: 'left', vertical: 'center' }
+          fill: { patternType: 'solid', fgColor: { rgb: 'E5E7EB' } },
+          font: { name: 'Calibri', sz: 9.5, bold: true, color: { rgb: '0D1B2A' } },
+          border: { top: slateThin, bottom: navyMed, left: thinBorder, right: thinBorder },
+          alignment: { horizontal: 'left', vertical: 'center', wrapText: true }
         },
         cellNormal: {
-          font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } },
+          font: { name: 'Calibri', sz: 9.5, color: { rgb: '111827' } },
+          border: cellBorders,
           alignment: { horizontal: 'left', vertical: 'center' }
         },
         cellNormalRight: {
-          font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } },
+          font: { name: 'Calibri', sz: 9.5, color: { rgb: '111827' } },
+          border: cellBorders,
           alignment: { horizontal: 'right', vertical: 'center' }
         },
         cellNormalCenter: {
-          font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } },
+          font: { name: 'Calibri', sz: 9.5, color: { rgb: '111827' } },
+          border: cellBorders,
           alignment: { horizontal: 'center', vertical: 'center' }
         },
         cellShadedNormal: {
-          fill: { patternType: 'solid', fgColor: { rgb: 'FAFAFA' } },
-          font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'F8FAFC' } },
+          font: { name: 'Calibri', sz: 9.5, color: { rgb: '111827' } },
+          border: cellBorders,
           alignment: { horizontal: 'left', vertical: 'center' }
         },
         cellShadedRight: {
-          fill: { patternType: 'solid', fgColor: { rgb: 'FAFAFA' } },
-          font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'F8FAFC' } },
+          font: { name: 'Calibri', sz: 9.5, color: { rgb: '111827' } },
+          border: cellBorders,
           alignment: { horizontal: 'right', vertical: 'center' }
         },
         cellShadedCenter: {
-          fill: { patternType: 'solid', fgColor: { rgb: 'FAFAFA' } },
-          font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'F8FAFC' } },
+          font: { name: 'Calibri', sz: 9.5, color: { rgb: '111827' } },
+          border: cellBorders,
           alignment: { horizontal: 'center', vertical: 'center' }
         },
         cellBoldNormal: {
-          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'F1F5F9' } },
+          font: { name: 'Calibri', sz: 9.5, bold: true, color: { rgb: '0D1B2A' } },
+          border: { top: slateThin, bottom: navyMed, left: thinBorder, right: thinBorder },
           alignment: { horizontal: 'left', vertical: 'center' }
         },
         cellBoldRight: {
-          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '000000' } },
-          border: {
-            top: { style: 'thin', color: { rgb: '666666' } },
-            bottom: { style: 'thin', color: { rgb: '666666' } },
-            left: { style: 'thin', color: { rgb: '666666' } },
-            right: { style: 'thin', color: { rgb: '666666' } }
-          },
+          fill: { patternType: 'solid', fgColor: { rgb: 'F1F5F9' } },
+          font: { name: 'Calibri', sz: 9.5, bold: true, color: { rgb: '0D1B2A' } },
+          border: { top: slateThin, bottom: navyMed, left: thinBorder, right: thinBorder },
           alignment: { horizontal: 'right', vertical: 'center' }
         },
         financialSummary: {
-          fill: { patternType: 'solid', fgColor: { rgb: 'F3F4F6' } },
+          fill: { patternType: 'solid', fgColor: { rgb: 'E2E8F0' } },
           font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '0D1B2A' } },
           alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'medium', color: { rgb: '0D1B2A' } },
-            bottom: { style: 'medium', color: { rgb: '0D1B2A' } },
-            left: { style: 'medium', color: { rgb: '0D1B2A' } },
-            right: { style: 'medium', color: { rgb: '0D1B2A' } }
-          }
+          border: { top: navyMed, bottom: navyMed, left: navyMed, right: navyMed }
         },
         grandTotal: {
-          fill: { patternType: 'solid', fgColor: { rgb: 'FFFDE6' } },
+          fill: { patternType: 'solid', fgColor: { rgb: 'FFF4C2' } },
           font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '0D1B2A' } },
           alignment: { horizontal: 'center', vertical: 'center' },
-          border: {
-            top: { style: 'medium', color: { rgb: '0D1B2A' } },
-            bottom: { style: 'medium', color: { rgb: '0D1B2A' } },
-            left: { style: 'medium', color: { rgb: '0D1B2A' } },
-            right: { style: 'medium', color: { rgb: '0D1B2A' } }
-          }
+          border: { top: navyMed, bottom: navyMed, left: navyMed, right: navyMed }
         }
       };
 
+      const cloneStyle = (style) => (style ? JSON.parse(JSON.stringify(style)) : undefined);
+
       const makeCell = (val, type = 's', style = null, numFmt = null) => {
         const cell = { v: val, t: type };
-        if (style) cell.s = style;
+        if (style) cell.s = cloneStyle(style);
         if (numFmt) cell.z = numFmt;
         return cell;
       };
 
-      const maxCols = Math.max(5, (report.additionalColumns ? report.additionalColumns.length + 2 : 5));
-
-      const sheet1Rows = [];
-      const sheet1Merges = [];
-
-      // Title & Subtitle Block
-      sheet1Rows.push(Array.from({ length: maxCols }, (_, i) => i === 0 ? makeCell(report.title || 'TAKAFUL FINANCIAL YEAR REPORT', 's', styles.title) : {}));
-      sheet1Merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: maxCols - 1 } });
-
-      sheet1Rows.push(Array.from({ length: maxCols }, (_, i) => i === 0 ? makeCell(report.subtitle || 'FY 2026-27', 's', styles.subtitle) : {}));
-      sheet1Merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: maxCols - 1 } });
-
-      sheet1Rows.push(Array.from({ length: maxCols }, () => ({}))); // Spacer
-
-      // =========================================================================
-      // ROW 1: NEW SPONSORS ADDED & COLLECTION SUMMARY (side-by-side)
-      // =========================================================================
-      const sideTitleRow = Array.from({ length: maxCols }, () => ({}));
-      sideTitleRow[0] = makeCell('NEW SPONSORS ADDED', 's', styles.sideSectionTitle);
-      sideTitleRow[3] = makeCell('COLLECTION SUMMARY', 's', styles.sideSectionTitle);
-      sheet1Rows.push(sideTitleRow);
-      sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 0 }, e: { r: sheet1Rows.length - 1, c: 1 } });
-      sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 3 }, e: { r: sheet1Rows.length - 1, c: 4 } });
-
-      const sponsorsRows = [
-        ['Premium', report.sponsorsSummary?.premium ?? 0, false],
-        ['Smart', report.sponsorsSummary?.smart ?? 0, true],
-        ['Standard', report.sponsorsSummary?.standard ?? 0, false],
-        ['Total New Sponsors', report.sponsorsSummary?.total ?? 0, false, true]
-      ];
-
-      const collectionRows = [
-        ['Global Collection', report.collectionSummary?.global ?? 0, false],
-        ['PRO Collection', report.collectionSummary?.pro ?? 0, true],
-        ['Office Collection', report.collectionSummary?.office ?? 0, false],
-        ['Total Collection', report.collectionSummary?.total ?? 0, false, true]
-      ];
-
-      for (let i = 0; i < 4; i++) {
-        const row = Array.from({ length: maxCols }, () => ({}));
-        const sRow = sponsorsRows[i];
-        const cRow = collectionRows[i];
-        
-        const sStyleL = sRow[3] ? styles.cellBoldNormal : (sRow[2] ? styles.cellShadedNormal : styles.cellNormal);
-        const sStyleR = sRow[3] ? styles.cellBoldRight : (sRow[2] ? styles.cellShadedRight : styles.cellNormalRight);
-        row[0] = makeCell(sRow[0], 's', sStyleL);
-        row[1] = makeCell(sRow[1], 'n', sStyleR);
-        
-        const cStyleL = cRow[3] ? styles.cellBoldNormal : (cRow[2] ? styles.cellShadedNormal : styles.cellNormal);
-        const cStyleR = cRow[3] ? styles.cellBoldRight : (cRow[2] ? styles.cellShadedRight : styles.cellNormalRight);
-        row[3] = makeCell(cRow[0], 's', cStyleL);
-        row[4] = makeCell(cRow[1], 'n', cStyleR, '"₹"#,##,##0');
-        
-        sheet1Rows.push(row);
-      }
-
-      sheet1Rows.push(Array.from({ length: maxCols }, () => ({}))); // Spacer
-
-      // =========================================================================
-      // ROW 2: RECRUITERS & PROJECT DISTRIBUTIONS (side-by-side)
-      // =========================================================================
-      const validRecruiters = (report.sponsorsByRecruiter || []).filter(s => s.count > 0);
-      const recruitersRows = validRecruiters.length > 0 
-        ? validRecruiters.map(s => [s.name, s.count])
-        : [['No sponsors added', 0]];
-      
-      const distRemaining = report.collectionDistribution?.remainingTakafulBalance || 0;
-      const otherDists = (report.collectionDistribution?.distributions || []).filter(item => item.amount > 0);
-      const allocRows = [
-        ['Takaful', distRemaining],
-        ...otherDists.map(item => [item.head, item.amount])
-      ];
-
-      const maxRowsSection2 = Math.max(recruitersRows.length, allocRows.length);
-      const paddedRecruiters = [...recruitersRows];
-      while (paddedRecruiters.length < maxRowsSection2) {
-        paddedRecruiters.push(['', '']);
-      }
-      const paddedAlloc = [...allocRows];
-      while (paddedAlloc.length < maxRowsSection2) {
-        paddedAlloc.push(['', '']);
-      }
-
-      const sideTitleRow2 = Array.from({ length: maxCols }, () => ({}));
-      sideTitleRow2[0] = makeCell('SPONSORS ADDED', 's', styles.sideSectionTitle);
-      sideTitleRow2[3] = makeCell('DISTRIBUTIONS', 's', styles.sideSectionTitle);
-      sheet1Rows.push(sideTitleRow2);
-      sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 0 }, e: { r: sheet1Rows.length - 1, c: 1 } });
-      sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 3 }, e: { r: sheet1Rows.length - 1, c: 4 } });
-
-      const rowHeaders2 = Array.from({ length: maxCols }, () => ({}));
-      rowHeaders2[0] = makeCell('PRO / OFFICE', 's', styles.tableHeaderLeft);
-      rowHeaders2[1] = makeCell('SPONSORS COUNT', 's', styles.tableHeader);
-      rowHeaders2[3] = makeCell('HEAD', 's', styles.tableHeaderLeft);
-      rowHeaders2[4] = makeCell('AMOUNT', 's', styles.tableHeader);
-      sheet1Rows.push(rowHeaders2);
-
-      for (let i = 0; i < maxRowsSection2; i++) {
-        const row = Array.from({ length: maxCols }, () => ({}));
-        const rec = paddedRecruiters[i];
-        const alloc = paddedAlloc[i];
-        const isShaded = i % 2 === 1;
-        
-        const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
-        const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
-        
-        row[0] = makeCell(rec[0], 's', styleL);
-        row[1] = rec[1] === '' ? makeCell('', 's', styleR) : makeCell(rec[1], 'n', styleR);
-        
-        row[3] = makeCell(alloc[0], 's', styleL);
-        row[4] = alloc[1] === '' ? makeCell('', 's', styleR) : makeCell(alloc[1], 'n', styleR, '"₹"#,##,##0');
-        
-        sheet1Rows.push(row);
-      }
-
-      sheet1Rows.push(Array.from({ length: maxCols }, () => ({}))); // Spacer
-
-      // =========================================================================
-      // ROW 2.5: FINANCIAL SUMMARY (one-line summary)
-      // =========================================================================
-      const finSummaryRowIdx = sheet1Rows.length;
-      const totalCol = report.collectionSummary?.total || 0;
-      const finSummaryText = `TOTAL COLLECTION: ₹ ${totalCol.toLocaleString('en-IN')}   |   TOTAL EXPENSE: ₹ ${(report.totalExpense || 0).toLocaleString('en-IN')}   |   NET BALANCE: ₹ ${(report.netBalance || 0).toLocaleString('en-IN')}`;
-      const finSummaryRow = Array.from({ length: maxCols }, (_, i) => i === 0 ? makeCell(finSummaryText, 's', styles.financialSummary) : {});
-      sheet1Rows.push(finSummaryRow);
-      sheet1Merges.push({ s: { r: finSummaryRowIdx, c: 0 }, e: { r: finSummaryRowIdx, c: maxCols - 1 } });
-      
-      sheet1Rows.push(Array.from({ length: maxCols }, () => ({}))); // Spacer
-
-      // =========================================================================
-      // ROW 3: OTHER COLLECTIONS THROUGH PROs (Full width pivot)
-      // =========================================================================
-      const displayColName = (col) => {
-        if (!col) return '';
-        if (col.toLowerCase() === 'markaz') return 'MKZ';
-        return col.toUpperCase();
+      // Fills merged cells with identical border/fill so Excel renders complete boxes cleanly
+      const makeMergedRow = (totalCols, startCol, endCol, val, style) => {
+        const row = Array.from({ length: totalCols }, () => ({}));
+        for (let c = startCol; c <= endCol; c++) {
+          row[c] = makeCell(c === startCol ? val : '', 's', style);
+        }
+        return row;
       };
 
-      const addCols = report.additionalColumns || [];
-      const validPivotRows = (report.additionalPivotRows || []).filter(r => {
-        const total = addCols.reduce((sum, col) => sum + (r[col] || 0), 0);
-        return total > 0;
-      });
-
-      const pivotTitleRow = Array.from({ length: maxCols }, () => ({}));
-      pivotTitleRow[0] = makeCell('OTHER COLLECTIONS THROUGH PROs', 's', styles.sectionHeader);
-      sheet1Rows.push(pivotTitleRow);
-      sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 0 }, e: { r: sheet1Rows.length - 1, c: maxCols - 1 } });
-
-      const pivotHeaderRow = Array.from({ length: maxCols }, () => ({}));
-      pivotHeaderRow[0] = makeCell('PRO NAME', 's', styles.tableHeaderLeft);
-      addCols.forEach((col, idx) => {
-        pivotHeaderRow[idx + 1] = makeCell(displayColName(col), 's', styles.tableHeader);
-      });
-      pivotHeaderRow[addCols.length + 1] = makeCell('TOTAL AMOUNT', 's', styles.tableHeader);
-      sheet1Rows.push(pivotHeaderRow);
-
-      if (validPivotRows.length > 0) {
-        validPivotRows.forEach((r, idx) => {
-          const row = Array.from({ length: maxCols }, () => ({}));
-          const isShaded = idx % 2 === 1;
-          const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
-          const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
-          
-          row[0] = makeCell(r.proName, 's', styleL);
-          addCols.forEach((col, cIdx) => {
-            row[cIdx + 1] = makeCell(r[col] || 0, 'n', styleR, '"₹"#,##,##0');
-          });
-          const rowTotal = addCols.reduce((sum, col) => sum + (r[col] || 0), 0);
-          row[addCols.length + 1] = makeCell(rowTotal, 'n', styleR, '"₹"#,##,##0');
-          
-          sheet1Rows.push(row);
-        });
-        
-        // Subtotal Row
-        const subtotalRow = Array.from({ length: maxCols }, () => ({}));
-        subtotalRow[0] = makeCell('Subtotal', 's', styles.cellBoldNormal);
-        addCols.forEach((col, cIdx) => {
-          const colSum = validPivotRows.reduce((sum, r) => sum + (r[col] || 0), 0);
-          subtotalRow[cIdx + 1] = makeCell(colSum, 'n', styles.cellBoldRight, '"₹"#,##,##0');
-        });
-        subtotalRow[addCols.length + 1] = makeCell(report.additionalSubtotal || 0, 'n', styles.cellBoldRight, '"₹"#,##,##0');
-        
-        sheet1Rows.push(subtotalRow);
-      } else {
-        const row = Array.from({ length: maxCols }, () => ({}));
-        row[0] = makeCell('No direct collections', 's', styles.cellNormal);
-        row[1] = makeCell(0, 'n', styles.cellNormalRight, '"₹"#,##,##0');
-        sheet1Rows.push(row);
-      }
-
-      sheet1Rows.push(Array.from({ length: maxCols }, () => ({}))); // Spacer
-
-      // =========================================================================
-      // ROW 4: PRO COLLECTION DETAIL (No STATUS column)
-      // =========================================================================
-      const proDetailTitleRow = Array.from({ length: maxCols }, () => ({}));
-      proDetailTitleRow[0] = makeCell('PRO COLLECTION DETAIL', 's', styles.sectionHeader);
-      sheet1Rows.push(proDetailTitleRow);
-      sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 0 }, e: { r: sheet1Rows.length - 1, c: maxCols - 1 } });
-
-      const proDetailHeaderRow = Array.from({ length: maxCols }, () => ({}));
-      proDetailHeaderRow[0] = makeCell('PRO NAME', 's', styles.tableHeaderLeft);
-      proDetailHeaderRow[1] = makeCell('COLLECTION (TAKAFUL)', 's', styles.tableHeader);
-      proDetailHeaderRow[2] = makeCell('ADDITIONAL COLLECTION', 's', styles.tableHeader);
-      proDetailHeaderRow[3] = makeCell('TOTAL PERFORMANCE', 's', styles.tableHeader);
-      sheet1Rows.push(proDetailHeaderRow);
-
-      const contributors = report.allContributors || [];
-      if (contributors.length > 0) {
-        contributors.forEach((c, idx) => {
-          const row = Array.from({ length: maxCols }, () => ({}));
-          const isShaded = idx % 2 === 1;
-          const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
-          const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
-          
-          row[0] = makeCell(c.name, 's', styleL);
-          row[1] = makeCell(c.takafulAmount || 0, 'n', styleR, '"₹"#,##,##0');
-          row[2] = makeCell(c.additionalAmount || 0, 'n', styleR, '"₹"#,##,##0');
-          row[3] = makeCell(c.amount || 0, 'n', styleR, '"₹"#,##,##0');
-          
-          sheet1Rows.push(row);
-        });
-      } else {
-        const row = Array.from({ length: maxCols }, () => ({}));
-        row[0] = makeCell('No contributor detail available', 's', styles.cellNormal);
-        row[1] = makeCell(0, 'n', styles.cellNormalRight, '"₹"#,##,##0');
-        row[2] = makeCell(0, 'n', styles.cellNormalRight, '"₹"#,##,##0');
-        row[3] = makeCell(0, 'n', styles.cellNormalRight, '"₹"#,##,##0');
-        sheet1Rows.push(row);
-      }
-
-      sheet1Rows.push(Array.from({ length: maxCols }, () => ({}))); // Spacer
-
-      // =========================================================================
-      // ROW 5: RANKINGS (No STATUS column)
-      // =========================================================================
-      const isProReport = report.collectionFilterCode === 'pro';
-      const proLabels = getProPeriodLabels(report);
-      const rankTitle = isProReport ? 'PRO COLLECTION DETAILS' : (report.collectionFilterCode === 'all' ? 'CATEGORY RANKINGS' : 'RANKINGS');
-      const isAllFilter = report.collectionFilterCode === 'all';
-
-      const rankTitleRow = Array.from({ length: maxCols }, () => ({}));
-      rankTitleRow[0] = makeCell(rankTitle, 's', styles.sectionHeader);
-      sheet1Rows.push(rankTitleRow);
-      sheet1Merges.push({ s: { r: sheet1Rows.length - 1, c: 0 }, e: { r: sheet1Rows.length - 1, c: maxCols - 1 } });
-
-      const rankHeaderRow = Array.from({ length: maxCols }, () => ({}));
-      rankHeaderRow[0] = makeCell(isProReport ? 'SL NO' : 'RANK', 's', styles.tableHeader);
-      rankHeaderRow[1] = makeCell(isAllFilter ? 'CATEGORY' : 'PRO NAME', 's', styles.tableHeaderLeft);
-      rankHeaderRow[2] = makeCell(isProReport ? proLabels.current.toUpperCase() : 'COLLECTION AMOUNT', 's', styles.tableHeader);
-      rankHeaderRow[3] = makeCell(isProReport ? proLabels.previous.toUpperCase() : 'CONTRIBUTION %', 's', styles.tableHeader);
-      sheet1Rows.push(rankHeaderRow);
-
-      const detailedRows = report.detailedReport?.rows || [];
-      const sortedDetailedRows = isProReport ? detailedRows : [...detailedRows].sort((a, b) => (b.amount || 0) - (a.amount || 0));
-      sortedDetailedRows.forEach((r, idx) => {
-        const row = Array.from({ length: maxCols }, () => ({}));
-        const isShaded = idx % 2 === 1;
-        const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
-        const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
-        const styleC = isShaded ? styles.cellShadedCenter : styles.cellNormalCenter;
-        
-        row[0] = makeCell(r.rank, 'n', styleC);
-        row[1] = makeCell(r.name, 's', styleL);
-        row[2] = makeCell(isProReport ? (r.takafulAmount || 0) : (r.amount || 0), 'n', styleR, '"₹"#,##,##0');
-        if (isProReport) {
-          if (r.prevAmount === null || r.prevAmount === undefined) {
-            row[3] = makeCell('N/A', 's', styleC);
-          } else {
-            row[3] = makeCell(r.prevAmount, 'n', styleR, '"₹"#,##,##0');
-          }
-        } else {
-          row[3] = makeCell(`${r.pct || 0}%`, 's', styleR);
+      const setMergedSpan = (row, merges, rowIdx, startCol, endCol, val, type, style, numFmt = null) => {
+        for (let c = startCol; c <= endCol; c++) {
+          row[c] = c === startCol
+            ? makeCell(val, type, style, numFmt)
+            : makeCell('', 's', style);
         }
-        
-        sheet1Rows.push(row);
-      });
+        if (endCol > startCol) {
+          merges.push({ s: { r: rowIdx, c: startCol }, e: { r: rowIdx, c: endCol } });
+        }
+      };
 
-      sheet1Rows.push(Array.from({ length: maxCols }, () => ({}))); // Spacer
+      // Build a complete formatted worksheet from any report object
+      const buildReportWorksheet = (sheetReport, monthlySummaryItems = null) => {
+        const addCols = sheetReport.additionalColumns || [];
+        const maxCols = Math.max(5, addCols.length + 2);
+        const rows = [];
+        const merges = [];
+        const rowHeights = [];
 
-      // =========================================================================
-      // ROW 6: GRAND TOTAL FOOTER BLOCK
-      // =========================================================================
-      const grandTotalRowIdx = sheet1Rows.length;
-      const grandTotalVal = report.grandTotal || 0;
-      const grandTotalRow = Array.from({ length: maxCols }, (_, i) => i === 0 ? makeCell(`GRAND TOTAL : ₹ ${grandTotalVal.toLocaleString('en-IN')}`, 's', styles.grandTotal) : {});
-      sheet1Rows.push(grandTotalRow);
-      sheet1Merges.push({ s: { r: grandTotalRowIdx, c: 0 }, e: { r: grandTotalRowIdx, c: maxCols - 1 } });
+        const pushRow = (rowArr, heightPt = 19) => {
+          rows.push(rowArr);
+          rowHeights.push({ hpt: heightPt });
+          return rows.length - 1;
+        };
 
-      const sheet1 = XLSX.utils.aoa_to_sheet(sheet1Rows);
-      sheet1['!merges'] = sheet1Merges;
+        const pushSpacer = (heightPt = 9) => {
+          pushRow(Array.from({ length: maxCols }, () => ({})), heightPt);
+        };
 
-      // Auto-fit column widths (ignoring title/subtitle/section titles/grand total rows)
-      const autoFitCols = (ws, rows) => {
-        const colWidths = [];
-        rows.forEach((row, rIdx) => {
-          if (rIdx === 0 || rIdx === 1 || rIdx === rows.length - 1) return;
-          const hasMultipleValues = row.filter(cell => cell && cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== '').length > 1;
-          if (!hasMultipleValues) return;
+        // Title & Subtitle Banner
+        const titleIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, sheetReport.title || 'TAKAFUL REPORT', styles.title), 30);
+        merges.push({ s: { r: titleIdx, c: 0 }, e: { r: titleIdx, c: maxCols - 1 } });
 
-          row.forEach((cell, cIdx) => {
-            let val = "";
-            if (cell && cell.v !== undefined && cell.v !== null) {
-              val = String(cell.v);
-              if (cell.z) {
-                val = "₹" + val + ".00";
-              }
+        const subIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, sheetReport.subtitle || '', styles.subtitle), 20);
+        merges.push({ s: { r: subIdx, c: 0 }, e: { r: subIdx, c: maxCols - 1 } });
+
+        pushSpacer(10);
+
+        // =====================================================================
+        // SECTION 1: NEW SPONSORS ADDED & COLLECTION SUMMARY (side-by-side)
+        // =====================================================================
+        const sideRow1 = Array.from({ length: maxCols }, () => ({}));
+        const sideTitleIdx1 = rows.length;
+        setMergedSpan(sideRow1, merges, sideTitleIdx1, 0, 1, 'NEW SPONSORS ADDED', 's', styles.sideSectionTitle);
+        setMergedSpan(sideRow1, merges, sideTitleIdx1, 3, maxCols - 1, 'COLLECTION SUMMARY', 's', styles.sideSectionTitle);
+        pushRow(sideRow1, 22);
+
+        const sponsorsRows = [
+          ['Premium', sheetReport.sponsorsSummary?.premium ?? 0, false, false],
+          ['Smart', sheetReport.sponsorsSummary?.smart ?? 0, true, false],
+          ['Standard', sheetReport.sponsorsSummary?.standard ?? 0, false, false],
+          ['Total New Sponsors', sheetReport.sponsorsSummary?.total ?? 0, false, true]
+        ];
+
+        const collectionRows = [
+          ['Global Collection', sheetReport.collectionSummary?.global ?? 0, false, false],
+          ['PRO Collection', sheetReport.collectionSummary?.pro ?? 0, true, false],
+          ['Office Collection', sheetReport.collectionSummary?.office ?? 0, false, false],
+          ['Total Collection', sheetReport.collectionSummary?.total ?? 0, false, true]
+        ];
+
+        for (let i = 0; i < 4; i++) {
+          const row = Array.from({ length: maxCols }, () => ({}));
+          const rIdx = rows.length;
+          const sRow = sponsorsRows[i];
+          const cRow = collectionRows[i];
+
+          const sStyleL = sRow[3] ? styles.cellBoldNormal : (sRow[2] ? styles.cellShadedNormal : styles.cellNormal);
+          const sStyleR = sRow[3] ? styles.cellBoldRight : (sRow[2] ? styles.cellShadedRight : styles.cellNormalRight);
+          row[0] = makeCell(sRow[0], 's', sStyleL);
+          row[1] = makeCell(sRow[1], 'n', sStyleR, '#,##0');
+
+          const cStyleL = cRow[3] ? styles.cellBoldNormal : (cRow[2] ? styles.cellShadedNormal : styles.cellNormal);
+          const cStyleR = cRow[3] ? styles.cellBoldRight : (cRow[2] ? styles.cellShadedRight : styles.cellNormalRight);
+          row[3] = makeCell(cRow[0], 's', cStyleL);
+          setMergedSpan(row, merges, rIdx, 4, maxCols - 1, cRow[1], 'n', cStyleR, '#,##,##0');
+
+          pushRow(row, sRow[3] ? 21 : 19);
+        }
+
+        pushSpacer(10);
+
+        // =====================================================================
+        // SECTION 2: SPONSORS ADDED & DISTRIBUTIONS (side-by-side)
+        // =====================================================================
+        const validRecruiters = (sheetReport.sponsorsByRecruiter || []).filter(s => s.count > 0);
+        const recruitersRows = validRecruiters.length > 0
+          ? validRecruiters.map(s => [s.name, s.count])
+          : [['No sponsors added', 0]];
+
+        const distRemaining = sheetReport.collectionDistribution?.remainingTakafulBalance || 0;
+        const otherDists = (sheetReport.collectionDistribution?.distributions || []).filter(item => item.amount > 0);
+        const allocRows = [
+          ['Takaful', distRemaining],
+          ...otherDists.map(item => [item.head, item.amount])
+        ];
+
+        const maxRowsSection2 = Math.max(recruitersRows.length, allocRows.length);
+        const paddedRecruiters = [...recruitersRows];
+        while (paddedRecruiters.length < maxRowsSection2) paddedRecruiters.push(['', '']);
+        const paddedAlloc = [...allocRows];
+        while (paddedAlloc.length < maxRowsSection2) paddedAlloc.push(['', '']);
+
+        const sideRow2 = Array.from({ length: maxCols }, () => ({}));
+        const sideTitleIdx2 = rows.length;
+        setMergedSpan(sideRow2, merges, sideTitleIdx2, 0, 1, 'SPONSORS ADDED', 's', styles.sideSectionTitle);
+        setMergedSpan(sideRow2, merges, sideTitleIdx2, 3, maxCols - 1, 'DISTRIBUTIONS', 's', styles.sideSectionTitle);
+        pushRow(sideRow2, 22);
+
+        const rowHeaders2 = Array.from({ length: maxCols }, () => ({}));
+        const hdr2Idx = rows.length;
+        rowHeaders2[0] = makeCell('PRO / OFFICE', 's', styles.tableHeaderLeft);
+        rowHeaders2[1] = makeCell('SPONSORS COUNT', 's', styles.tableHeader);
+        rowHeaders2[3] = makeCell('HEAD', 's', styles.tableHeaderLeft);
+        setMergedSpan(rowHeaders2, merges, hdr2Idx, 4, maxCols - 1, 'AMOUNT', 's', styles.tableHeader);
+        pushRow(rowHeaders2, 22);
+
+        for (let i = 0; i < maxRowsSection2; i++) {
+          const row = Array.from({ length: maxCols }, () => ({}));
+          const rIdx = rows.length;
+          const rec = paddedRecruiters[i];
+          const alloc = paddedAlloc[i];
+          const isShaded = i % 2 === 1;
+
+          const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
+          const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
+
+          row[0] = makeCell(rec[0], 's', styleL);
+          row[1] = rec[1] === '' ? makeCell('', 's', styleR) : makeCell(rec[1], 'n', styleR, '#,##0');
+
+          row[3] = makeCell(alloc[0], 's', styleL);
+          if (alloc[1] === '') {
+            setMergedSpan(row, merges, rIdx, 4, maxCols - 1, '', 's', styleR);
+          } else {
+            setMergedSpan(row, merges, rIdx, 4, maxCols - 1, alloc[1], 'n', styleR, '#,##,##0');
+          }
+
+          pushRow(row, 18.5);
+        }
+
+        pushSpacer(10);
+
+        // =====================================================================
+        // SECTION 2.5: FINANCIAL SUMMARY BAR
+        // =====================================================================
+        const totalCol = sheetReport.collectionSummary?.total || 0;
+        const finSummaryText = `TOTAL COLLECTION: ${totalCol.toLocaleString('en-IN')}   |   TOTAL EXPENSE: ${(sheetReport.totalExpense || 0).toLocaleString('en-IN')}   |   NET BALANCE: ${(sheetReport.netBalance || 0).toLocaleString('en-IN')}`;
+        const finIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, finSummaryText, styles.financialSummary), 24);
+        merges.push({ s: { r: finIdx, c: 0 }, e: { r: finIdx, c: maxCols - 1 } });
+
+        pushSpacer(10);
+
+        // =====================================================================
+        // SECTION 3: OTHER COLLECTIONS THROUGH PROs (Full-width pivot)
+        // =====================================================================
+        const displayColName = (col) => {
+          if (!col) return '';
+          if (col.toLowerCase() === 'markaz') return 'MKZ';
+          return col.toUpperCase();
+        };
+
+        const validPivotRows = (sheetReport.additionalPivotRows || []).filter(r => {
+          const total = addCols.reduce((sum, col) => sum + (r[col] || 0), 0);
+          return total > 0;
+        });
+
+        const pivotTitleIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, 'OTHER COLLECTIONS THROUGH PROs', styles.sectionHeader), 22);
+        merges.push({ s: { r: pivotTitleIdx, c: 0 }, e: { r: pivotTitleIdx, c: maxCols - 1 } });
+
+        const pivotHeaderRow = Array.from({ length: maxCols }, (_, i) => makeCell('', 's', styles.tableHeader));
+        pivotHeaderRow[0] = makeCell('PRO NAME', 's', styles.tableHeaderLeft);
+        addCols.forEach((col, idx) => {
+          pivotHeaderRow[idx + 1] = makeCell(displayColName(col), 's', styles.tableHeader);
+        });
+        pivotHeaderRow[addCols.length + 1] = makeCell('TOTAL AMOUNT', 's', styles.tableHeader);
+        pushRow(pivotHeaderRow, 22);
+
+        if (validPivotRows.length > 0) {
+          validPivotRows.forEach((r, idx) => {
+            const isShaded = idx % 2 === 1;
+            const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
+            const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
+            const row = Array.from({ length: maxCols }, () => makeCell('', 's', styleR));
+
+            row[0] = makeCell(r.proName, 's', styleL);
+            addCols.forEach((col, cIdx) => {
+              row[cIdx + 1] = makeCell(r[col] || 0, 'n', styleR, '#,##,##0');
+            });
+            const rowTotal = addCols.reduce((sum, col) => sum + (r[col] || 0), 0);
+            row[addCols.length + 1] = makeCell(rowTotal, 'n', styleR, '#,##,##0');
+            pushRow(row, 18.5);
+          });
+
+          // Subtotal Row
+          const subtotalRow = Array.from({ length: maxCols }, () => makeCell('', 's', styles.cellBoldRight));
+          subtotalRow[0] = makeCell('Subtotal', 's', styles.cellBoldNormal);
+          addCols.forEach((col, cIdx) => {
+            const colSum = validPivotRows.reduce((sum, r) => sum + (r[col] || 0), 0);
+            subtotalRow[cIdx + 1] = makeCell(colSum, 'n', styles.cellBoldRight, '#,##,##0');
+          });
+          subtotalRow[addCols.length + 1] = makeCell(sheetReport.additionalSubtotal || 0, 'n', styles.cellBoldRight, '#,##,##0');
+          pushRow(subtotalRow, 21);
+        } else {
+          const row = Array.from({ length: maxCols }, () => makeCell('', 's', styles.cellNormalRight));
+          row[0] = makeCell('No direct collections', 's', styles.cellNormal);
+          row[1] = makeCell(0, 'n', styles.cellNormalRight, '#,##,##0');
+          pushRow(row, 18.5);
+        }
+
+        pushSpacer(10);
+
+        // =====================================================================
+        // SECTION 4: PRO COLLECTION DETAIL
+        // =====================================================================
+        const proDetailTitleIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, 'PRO COLLECTION DETAIL', styles.sectionHeader), 22);
+        merges.push({ s: { r: proDetailTitleIdx, c: 0 }, e: { r: proDetailTitleIdx, c: maxCols - 1 } });
+
+        const proDetailHeaderRow = Array.from({ length: maxCols }, () => ({}));
+        const proHdrIdx = rows.length;
+        proDetailHeaderRow[0] = makeCell('PRO NAME', 's', styles.tableHeaderLeft);
+        proDetailHeaderRow[1] = makeCell('COLLECTION (TAKAFUL)', 's', styles.tableHeader);
+        proDetailHeaderRow[2] = makeCell('ADDITIONAL COLLECTION', 's', styles.tableHeader);
+        setMergedSpan(proDetailHeaderRow, merges, proHdrIdx, 3, maxCols - 1, 'TOTAL PERFORMANCE', 's', styles.tableHeader);
+        pushRow(proDetailHeaderRow, 24);
+
+        const contributors = sheetReport.allContributors || [];
+        if (contributors.length > 0) {
+          contributors.forEach((c, idx) => {
+            const row = Array.from({ length: maxCols }, () => ({}));
+            const rIdx = rows.length;
+            const isShaded = idx % 2 === 1;
+            const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
+            const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
+
+            row[0] = makeCell(c.name, 's', styleL);
+            row[1] = makeCell(c.takafulAmount || 0, 'n', styleR, '#,##,##0');
+            row[2] = makeCell(c.additionalAmount || 0, 'n', styleR, '#,##,##0');
+            setMergedSpan(row, merges, rIdx, 3, maxCols - 1, c.amount || 0, 'n', styleR, '#,##,##0');
+            pushRow(row, 18.5);
+          });
+        } else {
+          const row = Array.from({ length: maxCols }, () => ({}));
+          const rIdx = rows.length;
+          row[0] = makeCell('No contributor detail available', 's', styles.cellNormal);
+          row[1] = makeCell(0, 'n', styles.cellNormalRight, '#,##,##0');
+          row[2] = makeCell(0, 'n', styles.cellNormalRight, '#,##,##0');
+          setMergedSpan(row, merges, rIdx, 3, maxCols - 1, 0, 'n', styles.cellNormalRight, '#,##,##0');
+          pushRow(row, 18.5);
+        }
+
+        pushSpacer(10);
+
+        // =====================================================================
+        // SECTION 5: RANKINGS / PRO COLLECTION DETAILS
+        // =====================================================================
+        const isProReport = sheetReport.collectionFilterCode === 'pro';
+        const proLabels = getProPeriodLabels(sheetReport);
+        const rankTitle = isProReport
+          ? 'PRO COLLECTION DETAILS'
+          : (sheetReport.collectionFilterCode === 'all' ? 'CATEGORY RANKINGS' : 'RANKINGS');
+        const isAllFilter = sheetReport.collectionFilterCode === 'all';
+
+        const rankTitleIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, rankTitle, styles.sectionHeader), 22);
+        merges.push({ s: { r: rankTitleIdx, c: 0 }, e: { r: rankTitleIdx, c: maxCols - 1 } });
+
+        const rankHeaderRow = Array.from({ length: maxCols }, () => ({}));
+        const rankHdrIdx = rows.length;
+        rankHeaderRow[0] = makeCell(isProReport ? 'SL NO' : 'RANK', 's', styles.tableHeader);
+        rankHeaderRow[1] = makeCell(isAllFilter ? 'CATEGORY' : 'PRO NAME', 's', styles.tableHeaderLeft);
+        rankHeaderRow[2] = makeCell(isProReport ? proLabels.current.toUpperCase() : 'COLLECTION AMOUNT', 's', styles.tableHeader);
+        setMergedSpan(
+          rankHeaderRow, merges, rankHdrIdx, 3, maxCols - 1,
+          isProReport ? proLabels.previous.toUpperCase() : 'CONTRIBUTION %',
+          's', styles.tableHeader
+        );
+        pushRow(rankHeaderRow, 22);
+
+        const detailedRows = sheetReport.detailedReport?.rows || [];
+        const sortedDetailedRows = isProReport ? detailedRows : [...detailedRows].sort((a, b) => (b.amount || 0) - (a.amount || 0));
+        sortedDetailedRows.forEach((r, idx) => {
+          const row = Array.from({ length: maxCols }, () => ({}));
+          const rIdx = rows.length;
+          const isShaded = idx % 2 === 1;
+          const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
+          const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
+          const styleC = isShaded ? styles.cellShadedCenter : styles.cellNormalCenter;
+
+          row[0] = makeCell(r.rank, 'n', styleC, '#,##0');
+          row[1] = makeCell(r.name, 's', styleL);
+          row[2] = makeCell(isProReport ? (r.takafulAmount || 0) : (r.amount || 0), 'n', styleR, '#,##,##0');
+          if (isProReport) {
+            if (r.prevAmount === null || r.prevAmount === undefined) {
+              setMergedSpan(row, merges, rIdx, 3, maxCols - 1, 'N/A', 's', styleC);
+            } else {
+              setMergedSpan(row, merges, rIdx, 3, maxCols - 1, r.prevAmount, 'n', styleR, '#,##,##0');
             }
-            const len = val.length;
-            if (!colWidths[cIdx] || len > colWidths[cIdx]) {
-              colWidths[cIdx] = len;
+          } else {
+            setMergedSpan(row, merges, rIdx, 3, maxCols - 1, `${r.pct || 0}%`, 's', styleR);
+          }
+          pushRow(row, 18.5);
+        });
+
+        pushSpacer(10);
+
+        // =====================================================================
+        // SECTION 6 (Summary Sheet Only): MONTHLY BREAKDOWN SUMMARY
+        // =====================================================================
+        if (monthlySummaryItems && monthlySummaryItems.length > 0) {
+          const mTitleIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, 'MONTHLY BREAKDOWN SUMMARY', styles.sectionHeader), 22);
+          merges.push({ s: { r: mTitleIdx, c: 0 }, e: { r: mTitleIdx, c: maxCols - 1 } });
+
+          const mHeaderRow = Array.from({ length: maxCols }, () => ({}));
+          const mHdrIdx = rows.length;
+          mHeaderRow[0] = makeCell('MONTH', 's', styles.tableHeaderLeft);
+          mHeaderRow[1] = makeCell('COLLECTION', 's', styles.tableHeader);
+          mHeaderRow[2] = makeCell('EXPENSE', 's', styles.tableHeader);
+          mHeaderRow[3] = makeCell('NET BALANCE', 's', styles.tableHeader);
+          setMergedSpan(mHeaderRow, merges, mHdrIdx, 4, maxCols - 1, 'NEW SPONSORS', 's', styles.tableHeader);
+          pushRow(mHeaderRow, 22);
+
+          let sumCol = 0;
+          let sumExp = 0;
+          let sumNet = 0;
+          let sumSpn = 0;
+
+          monthlySummaryItems.forEach((m, idx) => {
+            const row = Array.from({ length: maxCols }, () => ({}));
+            const rIdx = rows.length;
+            const isShaded = idx % 2 === 1;
+            const styleL = isShaded ? styles.cellShadedNormal : styles.cellNormal;
+            const styleR = isShaded ? styles.cellShadedRight : styles.cellNormalRight;
+
+            const mCol = m.report.collectionSummary?.total || 0;
+            const mExp = m.report.totalExpense || 0;
+            const mNet = m.report.netBalance || 0;
+            const mSpn = m.report.sponsorsSummary?.total || 0;
+
+            sumCol += mCol;
+            sumExp += mExp;
+            sumNet += mNet;
+            sumSpn += mSpn;
+
+            row[0] = makeCell(m.label, 's', styleL);
+            row[1] = makeCell(mCol, 'n', styleR, '#,##,##0');
+            row[2] = makeCell(mExp, 'n', styleR, '#,##,##0');
+            row[3] = makeCell(mNet, 'n', styleR, '#,##,##0');
+            setMergedSpan(row, merges, rIdx, 4, maxCols - 1, mSpn, 'n', styleR, '#,##0');
+            pushRow(row, 18.5);
+          });
+
+          const mTotalRow = Array.from({ length: maxCols }, () => ({}));
+          const mTotIdx = rows.length;
+          mTotalRow[0] = makeCell('TOTAL', 's', styles.cellBoldNormal);
+          mTotalRow[1] = makeCell(sumCol, 'n', styles.cellBoldRight, '#,##,##0');
+          mTotalRow[2] = makeCell(sumExp, 'n', styles.cellBoldRight, '#,##,##0');
+          mTotalRow[3] = makeCell(sumNet, 'n', styles.cellBoldRight, '#,##,##0');
+          setMergedSpan(mTotalRow, merges, mTotIdx, 4, maxCols - 1, sumSpn, 'n', styles.cellBoldRight, '#,##0');
+          pushRow(mTotalRow, 21);
+
+          pushSpacer(10);
+        }
+
+        // =====================================================================
+        // GRAND TOTAL FOOTER BANNER
+        // =====================================================================
+        const grandTotalVal = sheetReport.grandTotal || 0;
+        const gtIdx = pushRow(makeMergedRow(maxCols, 0, maxCols - 1, `GRAND TOTAL : ${grandTotalVal.toLocaleString('en-IN')}`, styles.grandTotal), 28);
+        merges.push({ s: { r: gtIdx, c: 0 }, e: { r: gtIdx, c: maxCols - 1 } });
+
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        ws['!merges'] = merges;
+        ws['!rows'] = rowHeights;
+
+        // Auto-fit column widths so Excel never shows ### truncation on A4 Narrow portrait
+        const mergedStarts = new Map();
+        merges.forEach(m => {
+          if (m.e.c > m.s.c) mergedStarts.set(`${m.s.r}:${m.s.c}`, m.e.c - m.s.c + 1);
+        });
+        const colWidths = Array.from({ length: maxCols }, () => 10);
+        rows.forEach((row, rIdx) => {
+          if (rIdx === 0 || rIdx === 1) return;
+          row.forEach((cell, cIdx) => {
+            if (!cell || cell.v === undefined || cell.v === null || String(cell.v).trim() === '') return;
+            // Skip wide single-row banners when sizing individual columns
+            if (mergedStarts.has(`${rIdx}:${cIdx}`) && mergedStarts.get(`${rIdx}:${cIdx}`) >= maxCols - 1) return;
+            let text = '';
+            if (cell.t === 'n') {
+              text = Number(cell.v).toLocaleString('en-IN');
+            } else {
+              text = String(cell.v);
+            }
+            const span = mergedStarts.get(`${rIdx}:${cIdx}`) || 1;
+            const effectiveLen = Math.ceil(text.length / span);
+            if (effectiveLen > colWidths[cIdx]) {
+              colWidths[cIdx] = effectiveLen;
             }
           });
         });
         ws['!cols'] = colWidths.map((w, idx) => {
-          if (idx === 2) return { wch: 4 };
-          return { wch: Math.max((w || 0) + 3, 12) };
+          if (idx === 0) return { wch: Math.min(Math.max(w + 3, 22), 36) };
+          return { wch: Math.min(Math.max(w + 3, 13), 24) };
         });
+
+        // Narrow margins preset (Excel standard Narrow: 0.25" L/R, 0.75" T/B, 0.3" header/footer)
+        ws['!margins'] = { left: 0.25, right: 0.25, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 };
+        ws['!pageSetup'] = { orientation: 'portrait', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
+        ws['!views'] = [{ showGridLines: true }];
+
+        return ws;
       };
-      autoFitCols(sheet1, sheet1Rows);
 
-      sheet1['!pageSetup'] = { orientation: 'portrait', paperSize: 9 };
-      sheet1['!views'] = [{ showGridLines: true }];
+      // Resolve monthly sheets when exporting FY / Yearly / multi-month Custom range
+      const rangeMonths = getMonthsForRange();
+      let monthlySheetsData = [];
+      if (rangeMonths.length > 0) {
+        const fetched = await Promise.all(
+          rangeMonths.map(async (mObj) => {
+            try {
+              const params = new URLSearchParams();
+              params.append('periodType', 'month');
+              params.append('month', mObj.month);
+              params.append('year', String(mObj.year));
+              if (selectedModule && selectedModule.code !== 'all') {
+                params.append('module', selectedModule._id);
+              }
+              const res = await client.get(`/api/reports/generate?${params.toString()}`);
+              if (res.data?.success && res.data.data) {
+                const mReport = {
+                  ...res.data.data,
+                  allContributors: res.data.allContributors || []
+                };
+                const hasActivity =
+                  (mReport.collectionSummary?.total || 0) > 0 ||
+                  (mReport.sponsorsSummary?.total || 0) > 0 ||
+                  (mReport.totalExpense || 0) > 0 ||
+                  (mReport.allContributors?.length || 0) > 0 ||
+                  (mReport.collectionDistribution?.distributions || []).some(d => (d.amount || 0) > 0);
+                if (hasActivity) {
+                  return { label: mObj.label, report: mReport };
+                }
+              }
+            } catch (fetchErr) {
+              console.warn(`Skipping monthly sheet ${mObj.label}:`, fetchErr);
+            }
+            return null;
+          })
+        );
+        monthlySheetsData = fetched.filter(Boolean);
+      }
 
-      XLSX.utils.book_append_sheet(workbook, sheet1, 'TAKAFUL REPORT');
+      const workbook = XLSX.utils.book_new();
+      const usedSheetNames = new Set();
+      const printTitleNames = [];
 
-      // Set print repeating header rows
-      if (!workbook.Workbook) workbook.Workbook = {};
-      workbook.Workbook.Names = [
-        {
+      // Sheet 1: Total / Summary sheet (always first)
+      const firstSheetName = sanitizeSheetName(
+        monthlySheetsData.length > 0 ? 'TOTAL REPORT' : 'TAKAFUL REPORT',
+        usedSheetNames
+      );
+      const summaryWs = buildReportWorksheet(report, monthlySheetsData.length > 0 ? monthlySheetsData : null);
+      XLSX.utils.book_append_sheet(workbook, summaryWs, firstSheetName);
+      printTitleNames.push({
+        Name: '_xlnm.Print_Titles',
+        Ref: `'${firstSheetName.replace(/'/g, "''")}'!$1:$2`,
+        Sheet: 0
+      });
+
+      // Subsequent Sheets: All active months in the selected range
+      monthlySheetsData.forEach((mItem, idx) => {
+        const mSheetName = sanitizeSheetName(mItem.label, usedSheetNames);
+        const mWs = buildReportWorksheet(mItem.report, null);
+        XLSX.utils.book_append_sheet(workbook, mWs, mSheetName);
+        printTitleNames.push({
           Name: '_xlnm.Print_Titles',
-          Ref: "'TAKAFUL REPORT'!$1:$2",
-          Sheet: 0
-        }
-      ];
+          Ref: `'${mSheetName.replace(/'/g, "''")}'!$1:$2`,
+          Sheet: idx + 1
+        });
+      });
+
+      if (!workbook.Workbook) workbook.Workbook = {};
+      workbook.Workbook.Names = printTitleNames;
 
       const fileFilter = selectedModule ? (selectedModule.name || 'All').replace(/\s+/g, '_') : 'All';
       const safeSubtitle = (report.subtitle || 'Report').replace(/[^a-zA-Z0-9]/g, '_');
       const fileName = `Takaful_Report_${safeSubtitle}_${fileFilter}.xlsx`;
 
       // Export using binary array buffer and Blob for 100% reliable cross-browser file download
-      const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+      let excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+
+      // Inject real OOXML <sheetPr> + <pageSetup> (A4 portrait, fit-to-1-page-wide) on EVERY sheet
+      if (XLSX.CFB) {
+        try {
+          const cfb = XLSX.CFB.read(new Uint8Array(excelBuffer), { type: 'array' });
+          const decoder = new TextDecoder('utf-8');
+          const encoder = new TextEncoder();
+          let patchedAny = false;
+
+          cfb.FullPaths.forEach((fullPath, idx) => {
+            if (!/\/xl\/worksheets\/sheet\d+\.xml$/i.test(fullPath)) return;
+            const entry = cfb.FileIndex[idx];
+            if (!entry || !entry.content) return;
+
+            let xml = decoder.decode(new Uint8Array(entry.content));
+            if (!xml.includes('<pageSetUpPr')) {
+              if (xml.includes('</sheetPr>')) {
+                xml = xml.replace('</sheetPr>', '<pageSetUpPr fitToPage="1"/></sheetPr>');
+              } else {
+                xml = xml.replace('<dimension', '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension');
+              }
+            }
+            const pageSetupTag = '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>';
+            if (/<pageSetup[^>]*\/>/.test(xml)) {
+              xml = xml.replace(/<pageSetup[^>]*\/>/, pageSetupTag);
+            } else if (/<pageMargins[^>]*\/>/.test(xml)) {
+              xml = xml.replace(/(<pageMargins[^>]*\/>)/, `$1${pageSetupTag}`);
+            } else {
+              xml = xml.replace('</worksheet>', `${pageSetupTag}</worksheet>`);
+            }
+            const updatedBytes = encoder.encode(xml);
+            entry.content = updatedBytes;
+            entry.size = updatedBytes.length;
+            patchedAny = true;
+          });
+
+          if (patchedAny) {
+            excelBuffer = XLSX.CFB.write(cfb, { type: 'array', fileType: 'zip' });
+          }
+        } catch (patchErr) {
+          console.warn('Could not patch Excel A4 page setup XML:', patchErr);
+        }
+      }
+
       const blob = new Blob([excelBuffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8'
       });
@@ -1721,10 +1936,10 @@ const Reports = () => {
               <button
                 onClick={handleExportExcel}
                 disabled={exportingExcel}
-                className="flex items-center space-x-2 px-4 py-2 bg-slate-900 border border-white/10 text-emerald-400 hover:text-emerald-300 rounded-xl text-xs font-bold transition-all cursor-pointer hover:border-emerald-500/20"
+                className="flex items-center space-x-2 px-4 py-2 bg-slate-900 border border-white/10 text-emerald-400 hover:text-emerald-300 rounded-xl text-xs font-bold transition-all cursor-pointer hover:border-emerald-500/20 disabled:opacity-60"
               >
                 <FileSpreadsheet className="w-4 h-4" />
-                <span>Export Excel</span>
+                <span>{exportingExcel ? 'Exporting...' : 'Export Excel'}</span>
               </button>
               <button
                 onClick={handleExportPDF}

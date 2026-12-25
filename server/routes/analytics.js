@@ -85,14 +85,14 @@ function resolveAnalyticsDuration(query = {}) {
     };
   }
 
-  // 3. last3Months / last6Months / last12Months
+  // 3. last3Months / last6Months / last12Months (completed months, excluding current month)
   if (periodType === 'last3Months' || periodType === 'last6Months' || periodType === 'last12Months') {
     const num = periodType === 'last3Months' ? 3 : (periodType === 'last6Months' ? 6 : 12);
-    const start = new Date(Date.UTC(currentYear, currentMonthIdx - num + 1, 1, 0, 0, 0));
-    const end = new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
+    const start = new Date(Date.UTC(currentYear, currentMonthIdx - num, 1, 0, 0, 0));
+    const end = new Date(Date.UTC(currentYear, currentMonthIdx, 0, 23, 59, 59, 999));
     const monthsList = [];
     for (let i = 0; i < num; i++) {
-      const d = new Date(Date.UTC(currentYear, currentMonthIdx - num + 1 + i, 1));
+      const d = new Date(Date.UTC(currentYear, currentMonthIdx - num + i, 1));
       const mName = CALENDAR_MONTHS_ORDER[d.getUTCMonth()];
       const y = d.getUTCFullYear();
       monthsList.push({

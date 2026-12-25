@@ -18,20 +18,26 @@ const MONTHS = ['April','May','June','July','August','September','October','Nove
 const MONTHS_CALENDAR_MAP = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 // Dynamic Duration Boundaries Resolver
-function resolveDurationBoundaries(periodType, customRange, fySelection, now = new Date()) {
+function resolveDurationBoundaries(periodType, customRange, fySelection, now = new Date(), comparisonMode = 'prevYear') {
   let startDate, endDate, prevStartDate, prevEndDate, periodLabel, prevPeriodLabel, monthsList = [];
   const currentYear = now.getUTCFullYear();
   const currentMonthIdx = now.getUTCMonth(); // 0 to 11
 
   const pType = periodType || 'last6Months';
+  const cMode = comparisonMode === 'prevPeriod' ? 'prevPeriod' : 'prevYear';
 
   if (pType === 'thisMonth') {
     startDate = new Date(Date.UTC(currentYear, currentMonthIdx, 1, 0, 0, 0));
     endDate = new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
-    
-    prevStartDate = new Date(Date.UTC(currentYear, currentMonthIdx - 1, 1, 0, 0, 0));
-    prevEndDate = new Date(Date.UTC(currentYear, currentMonthIdx, 0, 23, 59, 59, 999));
-    
+
+    if (cMode === 'prevYear') {
+      prevStartDate = new Date(Date.UTC(currentYear - 1, currentMonthIdx, 1, 0, 0, 0));
+      prevEndDate = new Date(Date.UTC(currentYear - 1, currentMonthIdx + 1, 0, 23, 59, 59, 999));
+    } else {
+      prevStartDate = new Date(Date.UTC(currentYear, currentMonthIdx - 1, 1, 0, 0, 0));
+      prevEndDate = new Date(Date.UTC(currentYear, currentMonthIdx, 0, 23, 59, 59, 999));
+    }
+
     periodLabel = `${MONTHS_CALENDAR_MAP[currentMonthIdx]} ${currentYear}`;
     prevPeriodLabel = `${MONTHS_CALENDAR_MAP[prevStartDate.getUTCMonth()]} ${prevStartDate.getUTCFullYear()}`;
     monthsList = [{
@@ -44,10 +50,15 @@ function resolveDurationBoundaries(periodType, customRange, fySelection, now = n
   else if (pType === 'prevMonth') {
     startDate = new Date(Date.UTC(currentYear, currentMonthIdx - 1, 1, 0, 0, 0));
     endDate = new Date(Date.UTC(currentYear, currentMonthIdx, 0, 23, 59, 59, 999));
-    
-    prevStartDate = new Date(Date.UTC(currentYear, currentMonthIdx - 2, 1, 0, 0, 0));
-    prevEndDate = new Date(Date.UTC(currentYear, currentMonthIdx - 1, 0, 23, 59, 59, 999));
-    
+
+    if (cMode === 'prevYear') {
+      prevStartDate = new Date(Date.UTC(startDate.getUTCFullYear() - 1, startDate.getUTCMonth(), 1, 0, 0, 0));
+      prevEndDate = new Date(Date.UTC(endDate.getUTCFullYear() - 1, endDate.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    } else {
+      prevStartDate = new Date(Date.UTC(currentYear, currentMonthIdx - 2, 1, 0, 0, 0));
+      prevEndDate = new Date(Date.UTC(currentYear, currentMonthIdx - 1, 0, 23, 59, 59, 999));
+    }
+
     periodLabel = `${MONTHS_CALENDAR_MAP[startDate.getUTCMonth()]} ${startDate.getUTCFullYear()}`;
     prevPeriodLabel = `${MONTHS_CALENDAR_MAP[prevStartDate.getUTCMonth()]} ${prevStartDate.getUTCFullYear()}`;
     monthsList = [{
@@ -59,23 +70,51 @@ function resolveDurationBoundaries(periodType, customRange, fySelection, now = n
   } 
   else if (pType === 'last3Months' || pType === 'last6Months' || pType === 'last12Months') {
     const numMonths = pType === 'last3Months' ? 3 : (pType === 'last6Months' ? 6 : 12);
-    startDate = new Date(Date.UTC(currentYear, currentMonthIdx - numMonths + 1, 1, 0, 0, 0));
-    endDate = new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
-    
-    prevStartDate = new Date(Date.UTC(currentYear, currentMonthIdx - (numMonths * 2) + 1, 1, 0, 0, 0));
-    prevEndDate = new Date(Date.UTC(currentYear, currentMonthIdx - numMonths + 1, 0, 23, 59, 59, 999));
-    
-    for (let i = 0; i < numMonths; i++) {
-      const d = new Date(Date.UTC(currentYear, currentMonthIdx - numMonths + 1 + i, 1));
-      monthsList.push({
-        month: MONTHS_CALENDAR_MAP[d.getUTCMonth()],
-        year: d.getUTCFullYear(),
-        label: `${MONTHS_CALENDAR_MAP[d.getUTCMonth()].slice(0, 3)} '${String(d.getUTCFullYear()).slice(2)}`,
-        key: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
-      });
+    // Current FY start (April 1)
+    let fyStartYear = currentMonthIdx >= 3 ? currentYear : currentYear - 1;
+    if (fySelection && fySelection !== 'all') {
+      const parsed = parseInt(fySelection);
+      if (!isNaN(parsed) && parsed > 2000) fyStartYear = parsed;
     }
-    periodLabel = `Last ${numMonths} Months (${monthsList[0].label} - ${monthsList[monthsList.length - 1].label})`;
-    prevPeriodLabel = `Prior ${numMonths} Months`;
+    const fyStartDate = new Date(Date.UTC(fyStartYear, 3, 1, 0, 0, 0));
+
+    // Exclude the current in-progress month (use completed months ending last month),
+    // and keep current data within the current financial year
+    const rawStart = new Date(Date.UTC(currentYear, currentMonthIdx - numMonths, 1, 0, 0, 0));
+    const rawEnd = new Date(Date.UTC(currentYear, currentMonthIdx, 0, 23, 59, 59, 999));
+    startDate = (rawStart < fyStartDate && rawEnd >= fyStartDate) ? fyStartDate : rawStart;
+    endDate = rawEnd;
+
+    let cur = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), 1));
+    const endCursor = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), 1));
+    while (cur <= endCursor) {
+      monthsList.push({
+        month: MONTHS_CALENDAR_MAP[cur.getUTCMonth()],
+        year: cur.getUTCFullYear(),
+        label: `${MONTHS_CALENDAR_MAP[cur.getUTCMonth()].slice(0, 3)} '${String(cur.getUTCFullYear()).slice(2)}`,
+        key: `${cur.getUTCFullYear()}-${String(cur.getUTCMonth() + 1).padStart(2, '0')}`
+      });
+      cur.setUTCMonth(cur.getUTCMonth() + 1);
+    }
+
+    if (cMode === 'prevYear') {
+      // Exact same months from the previous financial year (1 year earlier)
+      prevStartDate = new Date(Date.UTC(startDate.getUTCFullYear() - 1, startDate.getUTCMonth(), 1, 0, 0, 0));
+      prevEndDate = new Date(Date.UTC(endDate.getUTCFullYear() - 1, endDate.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    } else {
+      // Immediately preceding equal-length block of months
+      const spanMonths = monthsList.length;
+      prevStartDate = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth() - spanMonths, 1, 0, 0, 0));
+      prevEndDate = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), 0, 23, 59, 59, 999));
+    }
+
+    const prevFirstLbl = `${MONTHS_CALENDAR_MAP[prevStartDate.getUTCMonth()].slice(0, 3)} '${String(prevStartDate.getUTCFullYear()).slice(2)}`;
+    const prevLastLbl = `${MONTHS_CALENDAR_MAP[prevEndDate.getUTCMonth()].slice(0, 3)} '${String(prevEndDate.getUTCFullYear()).slice(2)}`;
+    const fyShort = `FY ${fyStartYear}-${String(fyStartYear + 1).slice(2)}`;
+    periodLabel = monthsList.length < numMonths
+      ? `${fyShort} (${monthsList[0].label} - ${monthsList[monthsList.length - 1].label})`
+      : `Last ${numMonths} Months (${monthsList[0].label} - ${monthsList[monthsList.length - 1].label})`;
+    prevPeriodLabel = `${prevFirstLbl} - ${prevLastLbl}`;
   } 
   else if (pType === 'financialYear') {
     let startYear = currentMonthIdx >= 3 ? currentYear : currentYear - 1;
@@ -117,8 +156,13 @@ function resolveDurationBoundaries(periodType, customRange, fySelection, now = n
     endDate = endStr ? new Date(endStr.includes('T') ? endStr : endStr + 'T23:59:59.999Z') : new Date(Date.UTC(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999));
     
     const diffMs = Math.max(86400000, endDate.getTime() - startDate.getTime());
-    prevEndDate = new Date(startDate.getTime() - 1);
-    prevStartDate = new Date(prevEndDate.getTime() - diffMs);
+    if (cMode === 'prevYear') {
+      prevStartDate = new Date(Date.UTC(startDate.getUTCFullYear() - 1, startDate.getUTCMonth(), startDate.getUTCDate(), 0, 0, 0));
+      prevEndDate = new Date(Date.UTC(endDate.getUTCFullYear() - 1, endDate.getUTCMonth(), endDate.getUTCDate(), 23, 59, 59, 999));
+    } else {
+      prevEndDate = new Date(startDate.getTime() - 1);
+      prevStartDate = new Date(prevEndDate.getTime() - diffMs);
+    }
     
     // Check if range is aligned to full calendar months
     const isStartFirst = startDate.getUTCDate() === 1;
@@ -151,11 +195,12 @@ function resolveDurationBoundaries(periodType, customRange, fySelection, now = n
     }
   } else {
     // Fallback default: last 6 months
-    return resolveDurationBoundaries('last6Months', null, null, now);
+    return resolveDurationBoundaries('last6Months', null, null, now, cMode);
   }
 
   return {
     periodType: pType,
+    comparisonMode: cMode,
     startDate,
     endDate,
     prevStartDate,
@@ -194,7 +239,13 @@ async function compilePresentationData(query = {}) {
   }
 
   // 3. Resolve Duration Boundaries
-  const duration = resolveDurationBoundaries(query.periodType, query.customRange, fyYearString);
+  const duration = resolveDurationBoundaries(
+    query.periodType,
+    query.customRange,
+    fyYearString,
+    new Date(),
+    query.comparisonMode || 'prevYear'
+  );
 
   // 4. Build MongoDB Query Filters
   const currentFilter = {
@@ -290,7 +341,10 @@ async function compilePresentationData(query = {}) {
       takafulAmount: 0,
       additionalAmount: 0,
       prevTotal: 0,
+      prevTakafulAmount: 0,
+      prevAdditionalAmount: 0,
       monthlyMap,
+      prevMonthlyMap: {},
       headAmounts: {}
     };
   });
@@ -324,7 +378,10 @@ async function compilePresentationData(query = {}) {
         takafulAmount: 0,
         additionalAmount: 0,
         prevTotal: 0,
+        prevTakafulAmount: 0,
+        prevAdditionalAmount: 0,
         monthlyMap,
+        prevMonthlyMap: {},
         headAmounts: {}
       };
     }
@@ -360,14 +417,31 @@ async function compilePresentationData(query = {}) {
     const pid = c.pro._id ? c.pro._id.toString() : c.pro.toString();
     if (proMap[pid]) {
       proMap[pid].prevTotal += (c.totalAmount || 0);
+      proMap[pid].prevTakafulAmount += (c.amount || 0);
+      proMap[pid].prevAdditionalAmount += (c.additionalAmount || 0);
+      if (c.date) {
+        const d = new Date(c.date);
+        const pKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+        proMap[pid].prevMonthlyMap[pKey] = (proMap[pid].prevMonthlyMap[pKey] || 0) + (c.totalAmount || 0);
+      }
     }
   });
 
   // Calculate stats for each PRO
   const allProsCalculated = Object.values(proMap).map(p => {
-    const monthlyData = duration.monthsList.map(m => {
+    const monthlyData = duration.monthsList.map((m, mIdx) => {
       const entry = p.monthlyMap[m.key] || {};
       const tot = entry.amount || 0;
+      const prevDateForSlot = new Date(Date.UTC(
+        duration.prevStartDate.getUTCFullYear(),
+        duration.prevStartDate.getUTCMonth() + mIdx,
+        1
+      ));
+      const pKey = `${prevDateForSlot.getUTCFullYear()}-${String(prevDateForSlot.getUTCMonth() + 1).padStart(2, '0')}`;
+      const prevMonthLabel = `${MONTHS_CALENDAR_MAP[prevDateForSlot.getUTCMonth()].slice(0, 3)} '${String(prevDateForSlot.getUTCFullYear()).slice(2)}`;
+      const prevAmt = p.prevMonthlyMap[pKey] || 0;
+      const change = tot - prevAmt;
+      const mGrowthPct = prevAmt > 0 ? Number((((tot - prevAmt) / prevAmt) * 100).toFixed(1)) : null;
       return {
         month: m.label,
         label: m.label,
@@ -377,10 +451,16 @@ async function compilePresentationData(query = {}) {
         amount: tot,
         total: tot,
         takaful: entry.takaful || 0,
-        additional: entry.additional || 0
+        additional: entry.additional || 0,
+        prevMonthLabel,
+        prevPeriodAmount: prevAmt,
+        change,
+        growthPct: mGrowthPct
       };
     });
     const avgMonthly = Math.round(p.totalCollection / duration.numMonths);
+    const prevAvgMonthly = Math.round(p.prevTotal / duration.numMonths);
+    const activeMonthsCount = monthlyData.filter(m => m.total > 0).length;
     
     // Find highest month
     let highestMonth = { month: '—', label: '—', amount: 0 };
@@ -416,8 +496,13 @@ async function compilePresentationData(query = {}) {
       takafulAmount: p.takafulAmount,
       additionalAmount: p.additionalAmount,
       avgMonthly,
+      prevAvgMonthly,
+      activeMonthsCount,
       highestMonth,
       prevTotal: p.prevTotal,
+      prevTakafulAmount: p.prevTakafulAmount,
+      prevAdditionalAmount: p.prevAdditionalAmount,
+      diffAmount: p.totalCollection - p.prevTotal,
       growthPct: proGrowthPct,
       growthText: proGrowthText,
       contributionPct,
@@ -450,11 +535,21 @@ async function compilePresentationData(query = {}) {
     const takaful = monthCols.reduce((sum, c) => sum + (c.amount || 0), 0);
     const additional = monthCols.reduce((sum, c) => sum + (c.additionalAmount || 0), 0);
 
-    // Prev period equivalent month
+    // Prev period equivalent month (exact corresponding slot in previous period)
+    const mSlotIdx = duration.monthsList.indexOf(m);
+    const prevDateForSlot = new Date(Date.UTC(
+      duration.prevStartDate.getUTCFullYear(),
+      duration.prevStartDate.getUTCMonth() + Math.max(0, mSlotIdx),
+      1
+    ));
+    const prevMonthIdx = prevDateForSlot.getUTCMonth();
+    const prevMonthYear = prevDateForSlot.getUTCFullYear();
+    const prevMonthLabel = `${MONTHS_CALENDAR_MAP[prevMonthIdx].slice(0, 3)} '${String(prevMonthYear).slice(2)}`;
+
     const prevMonthCols = filteredPrevCols.filter(c => {
       if (!c.date) return false;
       const d = new Date(c.date);
-      return d.getUTCMonth() === MONTHS_CALENDAR_MAP.indexOf(m.month);
+      return d.getUTCMonth() === prevMonthIdx && d.getUTCFullYear() === prevMonthYear;
     });
     const prevPeriodAmount = prevMonthCols.reduce((sum, c) => sum + (c.totalAmount || 0), 0);
 
@@ -467,6 +562,7 @@ async function compilePresentationData(query = {}) {
       takaful,
       additional,
       prevPeriodAmount,
+      prevMonthLabel,
       momGrowth: null // computed in second pass below
     };
   });
