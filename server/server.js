@@ -31,6 +31,7 @@ app.use('/api/collection-heads', require('./routes/collectionHeads'));
 app.use('/api/distribution-heads', require('./routes/distributionHeads'));
 app.use('/api/distributions', require('./routes/distributions'));
 app.use('/api/presentations', require('./routes/presentations'));
+app.use('/api/pro-ta', require('./routes/proTa'));
 
 // Health check
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: new Date() }));

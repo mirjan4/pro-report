@@ -20,6 +20,7 @@ import ModuleManagement from './pages/ModuleManagement';
 import DistributionEntry from './pages/DistributionEntry';
 import PresentationBuilder from './pages/PresentationBuilder';
 import PublicPresentation from './pages/PublicPresentation';
+import ProCollectionTA from './pages/ProCollectionTA';
 
 const ForcePasswordChangeModal = () => {
   const { changePassword, logout } = useApp();
@@ -228,6 +229,7 @@ const App = () => {
           <Route path="/distributions" element={<PrivateLayout><AdminRoute><DistributionEntry /></AdminRoute></PrivateLayout>} />
           <Route path="/financial-years" element={<PrivateLayout><AdminRoute><FinancialYearManagement /></AdminRoute></PrivateLayout>} />
           <Route path="/modules" element={<PrivateLayout><AdminRoute><ModuleManagement /></AdminRoute></PrivateLayout>} />
+          <Route path="/pro-ta" element={<PrivateLayout><AdminRoute><ProCollectionTA /></AdminRoute></PrivateLayout>} />
 
           {/* Catch-all */}
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -24,7 +24,8 @@ import {
   ChevronRight,
   HeartHandshake,
   Share2,
-  Presentation
+  Presentation,
+  Calculator
 } from 'lucide-react';
 
 // Map module icon code to lucide icon component
@@ -128,6 +129,7 @@ const Navbar = () => {
     { path: '/sponsors', label: 'Sponsor Tracking', icon: HeartHandshake },
     { path: '/distributions', label: 'Distribution Management', icon: Share2 },
     { path: '/modules', label: 'Categories & Heads', icon: Package },
+    { path: '/pro-ta', label: 'PRO Collection & TA', icon: Calculator },
   ];
 
   const toggleSidebar = () => setIsOpen(!isOpen);
